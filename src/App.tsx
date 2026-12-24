@@ -29,6 +29,14 @@ function App() {
   const [photo, setPhoto] = useState<string | null>(null)
   const [fileName, setFileName] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
+  const [brightness, setBrightness] = useState(100)
+  const [contrast, setContrast] = useState(100)
+  const [saturation, setSaturation] = useState(100)
+  const [warmth, setWarmth] = useState(0)
+  const [zoom, setZoom] = useState(100)
+  const [rotation, setRotation] = useState(0)
+  const [ratio, setRatio] = useState('4:5')
+  const [exporting, setExporting] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -39,6 +47,47 @@ function App() {
   useEffect(() => () => { if (photo) URL.revokeObjectURL(photo) }, [photo])
 
   const visibleTemplates = templates.filter(t => category === 'All' || t.category === category)
+
+  function resetEdits() {
+    setBrightness(100); setContrast(100); setSaturation(100); setWarmth(0)
+    setZoom(100); setRotation(0); setRatio('4:5')
+  }
+
+  function exportImage() {
+    if (!photo) return
+    setExporting(true)
+    const image = new Image()
+    image.onload = () => {
+      const [rw, rh] = ratio.split(':').map(Number)
+      const width = 1600
+      const height = Math.round(width * rh / rw)
+      const canvas = document.createElement('canvas')
+      canvas.width = rotation % 180 === 0 ? width : height
+      canvas.height = rotation % 180 === 0 ? height : width
+      const ctx = canvas.getContext('2d')
+      if (!ctx) { setExporting(false); window.alert('Could not prepare this image. Please try again.'); return }
+      ctx.fillStyle = '#f2ece4'
+      ctx.fillRect(0, 0, canvas.width, canvas.height)
+      ctx.translate(canvas.width / 2, canvas.height / 2)
+      ctx.rotate(rotation * Math.PI / 180)
+      const outW = rotation % 180 === 0 ? width : height
+      const outH = rotation % 180 === 0 ? height : width
+      const scale = Math.max(outW / image.width, outH / image.height) * zoom / 100
+      ctx.filter = `brightness(${brightness}%) contrast(${contrast}%) saturate(${saturation}%) sepia(${Math.max(0, warmth) / 180}) hue-rotate(${Math.min(0, warmth) * .35}deg)`
+      ctx.drawImage(image, -image.width * scale / 2, -image.height * scale / 2, image.width * scale, image.height * scale)
+      ctx.filter = 'none'
+      canvas.toBlob(blob => {
+        if (!blob) { setExporting(false); window.alert('Export failed. Please try again.'); return }
+        const link = document.createElement('a')
+        const url = URL.createObjectURL(blob)
+        link.href = url; link.download = 'tasveer-creation.jpg'; link.click()
+        window.setTimeout(() => URL.revokeObjectURL(url), 1500)
+        setExporting(false)
+      }, 'image/jpeg', .94)
+    }
+    image.onerror = () => { setExporting(false); window.alert('This photo could not be exported. Try another image.') }
+    image.src = photo
+  }
 
   function handleFile(file?: File) {
     if (!file) return
@@ -96,11 +145,11 @@ function App() {
           <div className="editor-panel">
             <div className="panel-heading">
               <div><span className="step-label">01 / THE CANVAS</span><h2>Your canvas</h2></div>
-              <button className="subtle-button" onClick={() => { setPhoto(null); setFileName('') }} disabled={!photo}><RotateCw size={14}/> Reset</button>
+              <button className="subtle-button" onClick={() => { setPhoto(null); setFileName(''); resetEdits() }} disabled={!photo}><RotateCw size={14}/> Reset</button>
             </div>
             <div className="canvas-stage">
               <div className={`artboard artboard-${templates.find(t => t.name === selected)?.tone ?? 'ivory'} ${photo ? 'has-photo' : ''}`}>
-                {photo ? <img className="uploaded-photo" src={photo} alt="Your uploaded creation" /> : (
+                {photo ? <img className="uploaded-photo" src={photo} alt="Your uploaded creation" style={{ filter: `brightness(${brightness}%) contrast(${contrast}%) saturate(${saturation}%) sepia(${Math.max(0, warmth) / 180}) hue-rotate(${Math.min(0, warmth) * .35}deg)`, transform: `scale(${zoom / 100}) rotate(${rotation}deg)` }} /> : (
                   <div className="sample-art">
                     <div className="sample-sun" />
                     <div className="sample-hill hill-one" />
@@ -120,7 +169,7 @@ function App() {
           </div>
 
           <aside className="tools-panel">
-            <div className="tools-title"><div><span className="step-label">02 / MAKE IT YOURS</span><h2>Creative tools</h2></div><button className="icon-button small" aria-label="More tools"><MoreHorizontal size={18}/></button></div>
+            <div className="tools-title"><div><span className="step-label">02 / MAKE IT YOURS</span><h2>Creative tools</h2></div><button className="icon-button small" aria-label="Rotate photo" title="Rotate photo 90 degrees" onClick={() => setRotation(v => (v + 90) % 360)} disabled={!photo}><RotateCw size={16}/></button></div>
             <div className="tool-tabs" role="tablist" aria-label="Creative tools">
               <button className={tab === 'templates' ? 'selected' : ''} onClick={() => setTab('templates')} role="tab"><Frame size={15}/>Looks</button>
               <button className={tab === 'adjust' ? 'selected' : ''} onClick={() => setTab('adjust')} role="tab"><SlidersHorizontal size={15}/>Adjust</button>
@@ -138,11 +187,20 @@ function App() {
               <div className="coming-note"><Sparkles size={14}/><span><b>More ways to create</b><small>New original looks are on the way.</small></span></div>
             </div>}
 
-            {tab === 'adjust' && <div className="tool-content control-content"><div className="section-line"><span>IMAGE ADJUSTMENTS</span><span className="soon-tag">COMING NEXT</span></div>{['Brightness','Contrast','Warmth','Saturation','Film grain'].map((label, i) => <label className="range-control" key={label}><span>{label}<small>{i === 2 ? 'Warm ↔ Cool' : '0 — 100'}</small></span><input type="range" min="0" max="100" defaultValue={i === 0 ? 55 : 50} disabled /></label>)}<p className="feature-footnote">The adjustment panel is scaffolded. The image-processing engine is the next build milestone.</p></div>}
+            {tab === 'adjust' && <div className="tool-content control-content">
+              <div className="section-line"><span>IMAGE ADJUSTMENTS</span><button className="text-link" onClick={resetEdits}>Reset all</button></div>
+              <label className="range-control"><span>Brightness<small>{brightness}%</small></span><input type="range" min="50" max="150" value={brightness} onChange={e => setBrightness(Number(e.target.value))} disabled={!photo}/></label>
+              <label className="range-control"><span>Contrast<small>{contrast}%</small></span><input type="range" min="50" max="150" value={contrast} onChange={e => setContrast(Number(e.target.value))} disabled={!photo}/></label>
+              <label className="range-control"><span>Saturation<small>{saturation}%</small></span><input type="range" min="0" max="200" value={saturation} onChange={e => setSaturation(Number(e.target.value))} disabled={!photo}/></label>
+              <label className="range-control"><span>Warmth<small>{warmth > 0 ? '+' : ''}{warmth}</small></span><input type="range" min="-50" max="50" value={warmth} onChange={e => setWarmth(Number(e.target.value))} disabled={!photo}/></label>
+              <label className="range-control"><span>Zoom<small>{zoom}%</small></span><input type="range" min="100" max="180" value={zoom} onChange={e => setZoom(Number(e.target.value))} disabled={!photo}/></label>
+              <label className="field-label">Canvas ratio<select value={ratio} onChange={e => setRatio(e.target.value)}><option value="4:5">Portrait · 4:5</option><option value="1:1">Square · 1:1</option><option value="3:2">Landscape · 3:2</option><option value="9:16">Story · 9:16</option></select></label>
+              {!photo && <p className="feature-footnote">Add a photo to start adjusting your image.</p>}
+            </div>}
             {tab === 'text' && <div className="tool-content control-content"><div className="section-line"><span>ADD YOUR WORDS</span><span className="soon-tag">COMING NEXT</span></div><label className="field-label">Your message<input type="text" placeholder="Write something meaningful…" disabled /></label><label className="field-label">Typeface<select disabled><option>Editorial serif</option></select></label><p className="feature-footnote">Typography controls will be connected to the canvas renderer in the next phase.</p></div>}
             {tab === 'layers' && <div className="tool-content control-content"><div className="section-line"><span>YOUR COMPOSITION</span><span className="soon-tag">COMING NEXT</span></div><div className="layer-row"><ImagePlus size={16}/><span>Photograph</span><small>{photo ? 'Loaded' : 'Empty'}</small></div><div className="layer-row"><Type size={16}/><span>Typography</span><small>Not added</small></div><div className="layer-row"><Frame size={16}/><span>Frame & texture</span><small>{selected}</small></div><p className="feature-footnote">Layer ordering and editing will arrive with the composition engine.</p></div>}
 
-            <div className="export-card"><div className="export-icon"><Download size={17}/></div><div><b>Your creation, your way.</b><small>High-resolution downloads are coming soon.</small></div><button disabled title="Export is part of the next milestone"><ArrowRight size={16}/></button></div>
+            <div className="export-card"><div className="export-icon"><Download size={17}/></div><div><b>Your creation, your way.</b><small>{photo ? "Export a high-quality image to your device." : "Add a photo to enable export."}</small></div><button onClick={exportImage} disabled={!photo || exporting} aria-label="Export image" title="Download your creation">{exporting ? <span className="export-spinner"/> : <ArrowRight size={16}/>}</button></div>
           </aside>
         </section>
 
