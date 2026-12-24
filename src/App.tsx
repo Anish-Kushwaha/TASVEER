@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  Aperture, ArrowDownToLine, ArrowLeft, ArrowRight, Check, ChevronDown,
-  CircleHelp, CloudOff, Crop, Download, FileImage, Film, Frame, Heart,
-  ImagePlus, Layers3, LockKeyhole, Menu, Moon, MoreHorizontal, Palette,
-  Plus, RotateCw, SlidersHorizontal, Sparkles, Sun, Type, Upload, X,
+  Aperture, ArrowRight, Check, CloudOff, Download, Frame, Heart,
+  ImagePlus, Layers3, LockKeyhole, Menu, Moon, MoreHorizontal,
+  RotateCw, SlidersHorizontal, Sparkles, Sun, Type,
 } from 'lucide-react'
 
 type Theme = 'light' | 'dark'
