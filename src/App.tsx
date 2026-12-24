@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   Aperture, ArrowRight, Check, CloudOff, Download, Frame, Heart,
-  ImagePlus, Layers3, LockKeyhole, Menu, Moon, MoreHorizontal,
+  ImagePlus, Layers3, LockKeyhole, Menu, Moon,
   RotateCw, SlidersHorizontal, Sparkles, Sun, Type,
 } from 'lucide-react'
 
