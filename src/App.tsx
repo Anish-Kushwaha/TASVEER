@@ -62,8 +62,8 @@ function App() {
       const width = 1600
       const height = Math.round(width * rh / rw)
       const canvas = document.createElement('canvas')
-      canvas.width = rotation % 180 === 0 ? width : height
-      canvas.height = rotation % 180 === 0 ? height : width
+      canvas.width = width
+      canvas.height = height
       const ctx = canvas.getContext('2d')
       if (!ctx) { setExporting(false); window.alert('Could not prepare this image. Please try again.'); return }
       ctx.fillStyle = '#f2ece4'
@@ -148,7 +148,7 @@ function App() {
               <button className="subtle-button" onClick={() => { setPhoto(null); setFileName(''); resetEdits() }} disabled={!photo}><RotateCw size={14}/> Reset</button>
             </div>
             <div className="canvas-stage">
-              <div className={`artboard artboard-${templates.find(t => t.name === selected)?.tone ?? 'ivory'} ${photo ? 'has-photo' : ''}`}>
+              <div className={`artboard artboard-${templates.find(t => t.name === selected)?.tone ?? 'ivory'} ${photo ? 'has-photo' : ''}`} style={{ aspectRatio: ratio.replace(':', '/') }}>
                 {photo ? <img className="uploaded-photo" src={photo} alt="Your uploaded creation" style={{ filter: `brightness(${brightness}%) contrast(${contrast}%) saturate(${saturation}%) sepia(${Math.max(0, warmth) / 180}) hue-rotate(${Math.min(0, warmth) * .35}deg)`, transform: `scale(${zoom / 100}) rotate(${rotation}deg)` }} /> : (
                   <div className="sample-art">
                     <div className="sample-sun" />
