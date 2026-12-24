@@ -1,0 +1,11 @@
+{
+  "name": "TASVEER — Har Tasveer Mein Ek Kahani",
+  "short_name": "TASVEER",
+  "description": "A free, open-source, privacy-first creative photo studio.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f2ed",
+  "theme_color": "#f6f2ed",
+  "icons": []
+}
