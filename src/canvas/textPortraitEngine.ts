@@ -10,13 +10,17 @@ export interface ActiveToken {
 
 export interface PlacedWord {
   text: string
+  langCode: string
   x: number
   y: number
+  width: number
   fontSize: number
   fontWeight: number
   fontFamily: string
   dir: 'ltr' | 'rtl'
-  color: string
+  colorStart: string
+  colorMid: string
+  colorEnd: string
   opacity: number
 }
 
@@ -42,7 +46,6 @@ export function hexToRgb(hex: string): [number, number, number] {
 export function collectMultilingualTokens(state: Pick<StudioState, 'enabledLangs' | 'translations' | 'customLines'>): ActiveToken[] {
   const tokens: ActiveToken[] = []
 
-  // Gather active language entries
   for (const code of state.enabledLangs) {
     const raw = (state.translations[code] ?? '').trim()
     if (!raw) continue
@@ -55,16 +58,16 @@ export function collectMultilingualTokens(state: Pick<StudioState, 'enabledLangs
     })
   }
 
-  // Gather custom user lines
   const custom = state.customLines
     .split(/\n+/)
     .map(l => l.trim())
     .filter(Boolean)
-  for (const line of custom) {
-    const hasRtl = /[\u0600-\u06FF\u0750-\u077F]/.test(line)
+  for (let idx = 0; idx < custom.length; idx++) {
+    const line = custom[idx]
+    const hasRtl = /[\u0600-\u06FF\u0750-\u077F\u0590-\u05FF]/.test(line)
     tokens.push({
       text: line,
-      langCode: hasRtl ? 'ur' : 'en',
+      langCode: `custom-${idx}`,
       fontFamily: hasRtl ? getLanguageMeta('ur').fontFamily : "Georgia, 'Noto Sans Devanagari', 'Segoe UI', sans-serif",
       dir: hasRtl ? 'rtl' : 'ltr',
     })
@@ -79,36 +82,62 @@ export function collectMultilingualTokens(state: Pick<StudioState, 'enabledLangs
   return tokens
 }
 
-function deterministicShuffle<T>(items: T[]): T[] {
-  const arr = [...items]
-  let seed = 133791
-  for (let i = arr.length - 1; i > 0; i--) {
+function makeRng(seedStart: number) {
+  let seed = seedStart >>> 0
+  return () => {
     seed = (seed * 1664525 + 1013904223) >>> 0
-    const j = seed % (i + 1)
+    return seed / 4294967296
+  }
+}
+
+function shuffleWithRng<T>(items: T[], rand: () => number): T[] {
+  const arr = [...items]
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1))
     ;[arr[i], arr[j]] = [arr[j], arr[i]]
   }
   return arr
 }
 
 /**
- * Splits phrases into compact word-units so faces stay crisp while scripts
- * like Devanagari, Urdu/Arabic, Bengali, Tamil, and CJK keep ligatures intact.
+ * Smart anti-repeat multilingual deck: cycles through every active language
+ * before repeating any, avoids repeating the previous horizontal neighbor, and
+ * avoids stacking the same language directly above/below in adjacent rows.
  */
-function expandUnits(tokens: ActiveToken[], compact: boolean): ActiveToken[] {
-  if (!compact) return tokens
-  const out: ActiveToken[] = []
-  for (const tok of tokens) {
-    const parts = tok.text.split(/\s+/).filter(Boolean)
-    if (parts.length <= 2) {
-      out.push(tok)
-    } else {
-      // Keep short 1-2 word meaningful bites so contours stay super detailed
-      for (let i = 0; i < parts.length; i += 2) {
-        out.push({ ...tok, text: parts.slice(i, i + 2).join(' ') })
-      }
-    }
+export class AntiRepeatDeck {
+  private pool: ActiveToken[]
+  private queue: ActiveToken[] = []
+  private rand = makeRng(20261226)
+  private lastLang = ''
+
+  constructor(pool: ActiveToken[]) {
+    this.pool = pool.length ? pool : [{ text: 'I love you', langCode: 'en', fontFamily: 'Georgia, serif', dir: 'ltr' }]
+    this.refill()
   }
-  return out.length ? out : tokens
+
+  private refill() {
+    let next = shuffleWithRng(this.pool, this.rand)
+    if (next.length > 1 && next[0].langCode === this.lastLang) {
+      const swapIdx = 1 + Math.floor(this.rand() * (next.length - 1))
+      ;[next[0], next[swapIdx]] = [next[swapIdx], next[0]]
+    }
+    this.queue.push(...next)
+  }
+
+  next(avoidLangs: string[] = []): ActiveToken {
+    if (this.queue.length < Math.min(8, this.pool.length)) this.refill()
+    const blocked = new Set([this.lastLang, ...avoidLangs].filter(Boolean))
+    let pickIdx = this.queue.findIndex(item => !blocked.has(item.langCode))
+    if (pickIdx < 0) pickIdx = 0
+    const [picked] = this.queue.splice(pickIdx, 1)
+    this.lastLang = picked.langCode
+    return picked
+  }
+}
+
+function smoothstep(t: number): number {
+  const x = Math.max(0, Math.min(1, t))
+  return x * x * (3 - 2 * x)
 }
 
 /**
@@ -121,17 +150,15 @@ export function drawDemoPortrait(ctx: CanvasRenderingContext2D, w: number, h: nu
 
   if (variant === 'couple') {
     const drawBust = (cx: number, cy: number, scale: number, tint: string, shadowTint: string) => {
-      // Rim glow
-      const rim = ctx.createRadialGradient(cx, cy, w * 0.08 * scale, cx, cy, w * 0.42 * scale)
+      const rim = ctx.createRadialGradient(cx, cy, w * 0.08 * scale, cx, cy, w * 0.44 * scale)
       rim.addColorStop(0, tint)
       rim.addColorStop(0.58, shadowTint)
       rim.addColorStop(1, 'rgba(9,9,11,0)')
       ctx.fillStyle = rim
       ctx.beginPath()
-      ctx.arc(cx, cy, w * 0.42 * scale, 0, Math.PI * 2)
+      ctx.arc(cx, cy, w * 0.44 * scale, 0, Math.PI * 2)
       ctx.fill()
 
-      // Shoulders
       const sg = ctx.createLinearGradient(cx - w * 0.25 * scale, cy + h * 0.14 * scale, cx + w * 0.25 * scale, cy + h * 0.42 * scale)
       sg.addColorStop(0, tint)
       sg.addColorStop(0.65, shadowTint)
@@ -141,7 +168,6 @@ export function drawDemoPortrait(ctx: CanvasRenderingContext2D, w: number, h: nu
       ctx.ellipse(cx, cy + h * 0.34 * scale, w * 0.27 * scale, h * 0.22 * scale, 0, 0, Math.PI * 2)
       ctx.fill()
 
-      // Head
       const hg = ctx.createRadialGradient(cx - w * 0.04 * scale, cy - h * 0.04 * scale, w * 0.02, cx, cy, w * 0.16 * scale)
       hg.addColorStop(0, '#fff2e3')
       hg.addColorStop(0.55, tint)
@@ -151,15 +177,13 @@ export function drawDemoPortrait(ctx: CanvasRenderingContext2D, w: number, h: nu
       ctx.ellipse(cx, cy, w * 0.135 * scale, h * 0.145 * scale, 0, 0, Math.PI * 2)
       ctx.fill()
 
-      // Hair crown
       ctx.fillStyle = '#241b1a'
       ctx.beginPath()
       ctx.ellipse(cx, cy - h * 0.065 * scale, w * 0.142 * scale, h * 0.092 * scale, 0, Math.PI, Math.PI * 2)
       ctx.fill()
     }
-    drawBust(w * 0.36, h * 0.43, 0.94, '#d99e8b', '#523430')
-    drawBust(w * 0.64, h * 0.46, 0.9, '#b8c4d9', '#343c4d')
-    // Subtle glowing heart emblem above
+    drawBust(w * 0.36, h * 0.43, 0.94, '#e0a894', '#5b3b36')
+    drawBust(w * 0.64, h * 0.46, 0.9, '#c4d1e6', '#3d4759')
     ctx.save()
     ctx.translate(w * 0.5, h * 0.19)
     const s = Math.min(w, h) * 0.055
@@ -176,30 +200,29 @@ export function drawDemoPortrait(ctx: CanvasRenderingContext2D, w: number, h: nu
     return
   }
 
-  // Dramatic studio side-lit single portrait bust
-  const bgHalo = ctx.createRadialGradient(w * 0.42, h * 0.36, w * 0.06, w * 0.48, h * 0.44, Math.max(w, h) * 0.56)
-  bgHalo.addColorStop(0, '#5a3f34')
-  bgHalo.addColorStop(0.5, '#251a18')
-  bgHalo.addColorStop(1, '#09090b')
+  // Smooth studio side-lit single portrait bust with balanced rim lighting
+  const bgHalo = ctx.createRadialGradient(w * 0.46, h * 0.38, w * 0.06, w * 0.48, h * 0.44, Math.max(w, h) * 0.6)
+  bgHalo.addColorStop(0, '#6c4d40')
+  bgHalo.addColorStop(0.5, '#2b1e1b')
+  bgHalo.addColorStop(1, '#0c0b0a')
   ctx.fillStyle = bgHalo
   ctx.fillRect(0, 0, w, h)
 
-  // Hair back volume
-  const hairGrad = ctx.createLinearGradient(w * 0.2, h * 0.1, w * 0.8, h * 0.65)
-  hairGrad.addColorStop(0, '#d8a679')
-  hairGrad.addColorStop(0.28, '#543528')
-  hairGrad.addColorStop(1, '#171110')
+  const hairGrad = ctx.createLinearGradient(w * 0.18, h * 0.1, w * 0.84, h * 0.65)
+  hairGrad.addColorStop(0, '#e0b082')
+  hairGrad.addColorStop(0.32, '#634031')
+  hairGrad.addColorStop(0.85, '#2a1d19')
+  hairGrad.addColorStop(1, '#1a1312')
   ctx.fillStyle = hairGrad
   ctx.beginPath()
   ctx.ellipse(w * 0.5, h * 0.38, w * 0.31, h * 0.29, 0, 0, Math.PI * 2)
   ctx.fill()
 
-  // Shoulders & drape
-  const shoulderGrad = ctx.createLinearGradient(w * 0.12, h * 0.62, w * 0.86, h * 0.96)
-  shoulderGrad.addColorStop(0, '#f0d5be')
-  shoulderGrad.addColorStop(0.32, '#b48269')
-  shoulderGrad.addColorStop(0.68, '#4e352e')
-  shoulderGrad.addColorStop(1, '#191212')
+  const shoulderGrad = ctx.createLinearGradient(w * 0.1, h * 0.62, w * 0.88, h * 0.96)
+  shoulderGrad.addColorStop(0, '#f4d9c3')
+  shoulderGrad.addColorStop(0.38, '#bc8a71')
+  shoulderGrad.addColorStop(0.75, '#593d35')
+  shoulderGrad.addColorStop(1, '#261a18')
   ctx.fillStyle = shoulderGrad
   ctx.beginPath()
   ctx.moveTo(w * 0.04, h)
@@ -209,18 +232,16 @@ export function drawDemoPortrait(ctx: CanvasRenderingContext2D, w: number, h: nu
   ctx.closePath()
   ctx.fill()
 
-  // Neck
-  const neckGrad = ctx.createLinearGradient(w * 0.4, h * 0.52, w * 0.62, h * 0.72)
-  neckGrad.addColorStop(0, '#ebd0b6')
-  neckGrad.addColorStop(0.55, '#9d6a54')
-  neckGrad.addColorStop(1, '#36211c')
+  const neckGrad = ctx.createLinearGradient(w * 0.39, h * 0.52, w * 0.62, h * 0.72)
+  neckGrad.addColorStop(0, '#f0d5bc')
+  neckGrad.addColorStop(0.55, '#a8745e')
+  neckGrad.addColorStop(1, '#442b24')
   ctx.fillStyle = neckGrad
   ctx.beginPath()
   ctx.roundRect(w * 0.415, h * 0.5, w * 0.17, h * 0.21, w * 0.04)
   ctx.fill()
 
-  // Collarbone highlight
-  ctx.strokeStyle = 'rgba(255,235,214,0.65)'
+  ctx.strokeStyle = 'rgba(255,235,214,0.7)'
   ctx.lineWidth = Math.max(2, w * 0.015)
   ctx.beginPath()
   ctx.moveTo(w * 0.28, h * 0.73)
@@ -228,30 +249,33 @@ export function drawDemoPortrait(ctx: CanvasRenderingContext2D, w: number, h: nu
   ctx.quadraticCurveTo(w * 0.56, h * 0.77, w * 0.72, h * 0.73)
   ctx.stroke()
 
-  // Face oval with crisp key-light vs shadow modeling
-  const faceGrad = ctx.createRadialGradient(w * 0.38, h * 0.34, w * 0.03, w * 0.52, h * 0.4, w * 0.29)
-  faceGrad.addColorStop(0, '#fff4e6')
-  faceGrad.addColorStop(0.32, '#f0cbb0')
-  faceGrad.addColorStop(0.65, '#b67d64')
-  faceGrad.addColorStop(1, '#3a221d')
+  const faceGrad = ctx.createRadialGradient(w * 0.39, h * 0.34, w * 0.03, w * 0.51, h * 0.4, w * 0.29)
+  faceGrad.addColorStop(0, '#fff6eb')
+  faceGrad.addColorStop(0.35, '#f2d0b6')
+  faceGrad.addColorStop(0.7, '#be856b')
+  faceGrad.addColorStop(1, '#4a2e27')
   ctx.fillStyle = faceGrad
   ctx.beginPath()
   ctx.ellipse(w * 0.5, h * 0.37, w * 0.225, h * 0.235, 0, 0, Math.PI * 2)
   ctx.fill()
 
-  // Subtle hair bangs framing forehead
-  ctx.fillStyle = '#2d1c18'
+  ctx.fillStyle = '#33201b'
   ctx.beginPath()
   ctx.ellipse(w * 0.46, h * 0.18, w * 0.24, h * 0.085, -0.18, Math.PI * 0.9, Math.PI * 2.08)
   ctx.fill()
-  // Bright rim light along left hair edge
-  ctx.strokeStyle = 'rgba(255,220,180,0.85)'
+  ctx.strokeStyle = 'rgba(255,224,186,0.9)'
   ctx.lineWidth = Math.max(2, w * 0.014)
   ctx.beginPath()
   ctx.arc(w * 0.49, h * 0.35, w * 0.26, Math.PI * 0.85, Math.PI * 1.48)
   ctx.stroke()
 
-  // Eyebrows
+  // Subtle right rim glow so the full head silhouette reads effortlessly
+  ctx.strokeStyle = 'rgba(232,190,152,0.5)'
+  ctx.lineWidth = Math.max(2, w * 0.01)
+  ctx.beginPath()
+  ctx.arc(w * 0.51, h * 0.36, w * 0.24, -0.35, 0.85)
+  ctx.stroke()
+
   ctx.strokeStyle = '#2a1a16'
   ctx.lineWidth = Math.max(2, w * 0.018)
   ctx.lineCap = 'round'
@@ -262,7 +286,6 @@ export function drawDemoPortrait(ctx: CanvasRenderingContext2D, w: number, h: nu
   ctx.quadraticCurveTo(w * 0.6, h * 0.295, w * 0.655, h * 0.315)
   ctx.stroke()
 
-  // Eyes (dark sockets + sparkling catchlight for instant face recognition)
   const drawEye = (ex: number, ey: number) => {
     ctx.fillStyle = 'rgba(46,27,22,0.55)'
     ctx.beginPath()
@@ -284,28 +307,26 @@ export function drawDemoPortrait(ctx: CanvasRenderingContext2D, w: number, h: nu
   drawEye(w * 0.405, h * 0.355)
   drawEye(w * 0.595, h * 0.355)
 
-  // Nose bridge highlight & shadow
-  ctx.strokeStyle = 'rgba(255,244,230,0.8)'
+  ctx.strokeStyle = 'rgba(255,244,230,0.85)'
   ctx.lineWidth = Math.max(2, w * 0.017)
   ctx.beginPath()
   ctx.moveTo(w * 0.495, h * 0.34)
   ctx.lineTo(w * 0.49, h * 0.435)
   ctx.stroke()
-  ctx.fillStyle = 'rgba(58,34,27,0.65)'
+  ctx.fillStyle = 'rgba(58,34,27,0.62)'
   ctx.beginPath()
   ctx.ellipse(w * 0.505, h * 0.452, w * 0.036, h * 0.014, 0, 0, Math.PI * 2)
   ctx.fill()
 
-  // Lips
   const lipGrad = ctx.createLinearGradient(w * 0.42, h * 0.49, w * 0.58, h * 0.54)
-  lipGrad.addColorStop(0, '#c86a62')
-  lipGrad.addColorStop(0.5, '#df8278')
-  lipGrad.addColorStop(1, '#7a3331')
+  lipGrad.addColorStop(0, '#cf7268')
+  lipGrad.addColorStop(0.5, '#e68c82')
+  lipGrad.addColorStop(1, '#843a38')
   ctx.fillStyle = lipGrad
   ctx.beginPath()
   ctx.ellipse(w * 0.5, h * 0.508, w * 0.072, h * 0.025, 0, 0, Math.PI * 2)
   ctx.fill()
-  ctx.strokeStyle = 'rgba(52,20,20,0.7)'
+  ctx.strokeStyle = 'rgba(52,20,20,0.68)'
   ctx.lineWidth = Math.max(1.5, w * 0.008)
   ctx.beginPath()
   ctx.moveTo(w * 0.432, h * 0.506)
@@ -320,6 +341,29 @@ interface SampledField {
   luma: Float32Array
   edge: Float32Array
   sourceCanvas: HTMLCanvasElement
+}
+
+function gaussianSmoothLuma(src: Float32Array, w: number, h: number): Float32Array {
+  const out = new Float32Array(w * h)
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      let sum = 0
+      let wt = 0
+      for (let dy = -1; dy <= 1; dy++) {
+        const ny = y + dy
+        if (ny < 0 || ny >= h) continue
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx
+          if (nx < 0 || nx >= w) continue
+          const k = (dx === 0 ? 2 : 1) * (dy === 0 ? 2 : 1)
+          sum += src[ny * w + nx] * k
+          wt += k
+        }
+      }
+      out[y * w + x] = wt ? sum / wt : src[y * w + x]
+    }
+  }
+  return out
 }
 
 function sampleSourceField(
@@ -361,7 +405,7 @@ function sampleSourceField(
 
   const imgData = ctx.getImageData(0, 0, w, h)
   const rgba = imgData.data
-  const luma = new Float32Array(w * h)
+  const rawLuma = new Float32Array(w * h)
   const brightFactor = state.brightness / 100
   const contrastFactor = state.contrast / 100
   const gammaVal = Math.max(0.4, Math.min(2.2, state.gamma / 100))
@@ -375,10 +419,13 @@ function sampleSourceField(
     y = Math.max(0, Math.min(1, y))
     y = Math.pow(y, gammaVal)
     if (state.invertTones) y = 1 - y
-    luma[i] = y
+    rawLuma[i] = y
   }
 
-  // Sobel edge magnitude for sharp eyes, nose, lips & hair contour
+  // Smooth tonal field with a Gaussian kernel so lighting flows smoothly across words
+  const luma = gaussianSmoothLuma(rawLuma, w, h)
+
+  // Sobel edge magnitude computed on the gently smoothed field (clean contours, less noise)
   const edge = new Float32Array(w * h)
   for (let y = 1; y < h - 1; y++) {
     for (let x = 1; x < w - 1; x++) {
@@ -402,14 +449,14 @@ function sampleSourceField(
 
 function boostRgb(r: number, g: number, b: number, lightBg: boolean, contrastBoost: number): [number, number, number] {
   const avg = (r + g + b) / 3
-  const sat = 1.28
+  const sat = 1.24
   let nr = avg + (r - avg) * sat
   let ng = avg + (g - avg) * sat
   let nb = avg + (b - avg) * sat
-  const factor = lightBg ? 0.92 : 1.22 + contrastBoost * 0.14
+  const factor = lightBg ? 0.92 : 1.2 + contrastBoost * 0.14
   nr = Math.max(0, Math.min(255, Math.round(nr * factor + (lightBg ? 0 : 18))))
-  ng = Math.max(0, Math.min(255, Math.round(ng * factor + (lightBg ? 0 : 14))))
-  nb = Math.max(0, Math.min(255, Math.round(nb * factor + (lightBg ? 0 : 14))))
+  ng = Math.max(0, Math.min(255, Math.round(ng * factor + (lightBg ? 0 : 15))))
+  nb = Math.max(0, Math.min(255, Math.round(nb * factor + (lightBg ? 0 : 15))))
   return [nr, ng, nb]
 }
 
@@ -471,17 +518,15 @@ export function computePortraitLayout(
 
   const field = sampleSourceField(state, photo, width, drawH)
   const rawTokens = collectMultilingualTokens(state)
-  const compact = state.mode === 'micro-dense' || state.mode === 'contour-sharp'
-  const baseTokens = expandUnits(rawTokens, compact)
-  const stream = state.mixMode === 'mixed' ? deterministicShuffle(baseTokens) : baseTokens
+  const deck = new AntiRepeatDeck(rawTokens)
+  const seqStream = state.mixMode === 'mixed' ? shuffleWithRng(rawTokens, makeRng(133791)) : rawTokens
 
   const sizeMultiplier = state.mode === 'micro-dense' ? 0.68 : state.mode === 'contour-sharp' ? 0.9 : 1
   const baseFontPx = Math.max(6.5, state.fontSize * sizeMultiplier * scale)
-  const lineStep = Math.max(baseFontPx * 0.86, baseFontPx * (state.lineDensity / 100))
+  const lineStep = Math.max(baseFontPx * 0.9, baseFontPx * (state.lineDensity / 100))
   const edgeStrength = state.edgeBoost / 100
   const [inkR, inkG, inkB] = hexToRgb(state.inkHex)
 
-  // Overscan when rotated so diagonal text fills every corner
   const angleRad = (state.flowAngle * Math.PI) / 180
   const pad = Math.abs(state.flowAngle) > 0.5 ? Math.max(width, drawH) * 0.22 : 0
   const startY = -pad + lineStep * 0.55
@@ -490,78 +535,116 @@ export function computePortraitLayout(
   const maxX = width + pad
 
   const words: PlacedWord[] = []
+  let prevRowSpans: { x0: number; x1: number; langCode: string }[] = []
   let tokenIdx = 0
   let rowIdx = 0
 
   for (let y = startY; y <= endY; y += lineStep) {
-    let x = minX + ((rowIdx % 3) * -baseFontPx * 2.1)
-    const bandToken = stream[rowIdx % stream.length]
+    // Golden-ratio stagger avoids aligned vertical gutters between rows
+    const stagger = ((rowIdx * 0.6180339887) % 1) * baseFontPx * 11
+    let x = minX - stagger
+    const bandToken = seqStream[rowIdx % seqStream.length]
+    const currRowSpans: { x0: number; x1: number; langCode: string }[] = []
 
     while (x < maxX) {
-      const tok = state.mixMode === 'bands' ? bandToken : stream[tokenIdx % stream.length]
-      tokenIdx++
+      let tok: ActiveToken
+      if (state.mixMode === 'bands') {
+        tok = bandToken
+      } else if (state.mixMode === 'diverse') {
+        // Avoid languages sitting directly above this slot in the previous row
+        const estX0 = x
+        const estX1 = x + baseFontPx * 8
+        const aboveLangs = prevRowSpans
+          .filter(s => s.x1 >= estX0 && s.x0 <= estX1)
+          .map(s => s.langCode)
+        tok = deck.next(aboveLangs)
+      } else {
+        tok = seqStream[tokenIdx % seqStream.length]
+        tokenIdx++
+      }
 
+      const maxScale = state.mode === 'sculpted-ink' ? 1.12 : state.mode === 'contour-sharp' ? 1.08 : 1.02
       const probeWeight = state.boldWeight ? 700 : 500
-      measureCtx.font = `${probeWeight} ${baseFontPx}px ${tok.fontFamily}`
-      const textWidth = Math.max(baseFontPx * 1.4, measureCtx.measureText(tok.text).width)
-      const gap = baseFontPx * 0.88
+      measureCtx.font = `${probeWeight} ${baseFontPx * maxScale}px ${tok.fontFamily}`
+      const textWidth = Math.max(baseFontPx * 1.6, measureCtx.measureText(tok.text).width)
+      const gap = Math.max(baseFontPx * 0.65, baseFontPx * 0.92)
 
-      // Map rotated text coordinate back into unrotated canvas space for accurate sampling
       const cx = x + textWidth / 2
       const cy = y
       const rx = angleRad ? (cx - width / 2) * Math.cos(angleRad) - (cy - drawH / 2) * Math.sin(angleRad) + width / 2 : cx
       const ry = angleRad ? (cx - width / 2) * Math.sin(angleRad) + (cy - drawH / 2) * Math.cos(angleRad) + drawH / 2 : cy
 
       if (rx + textWidth / 2 >= 0 && rx - textWidth / 2 <= width && ry + baseFontPx >= 0 && ry - baseFontPx <= drawH) {
-        const sample = sampleRegion(field, rx - textWidth * 0.45, ry - lineStep * 0.45, rx + textWidth * 0.45, ry + lineStep * 0.45, width, drawH)
+        const spanW = textWidth * 0.9
+        const xLeft = rx - spanW / 2
+        const xRight = rx + spanW / 2
+        const sampleMid = sampleRegion(field, xLeft, ry - lineStep * 0.45, xRight, ry + lineStep * 0.45, width, drawH)
+        const sampleLeft = sampleRegion(field, xLeft, ry - lineStep * 0.42, rx - spanW * 0.12, ry + lineStep * 0.42, width, drawH)
+        const sampleRight = sampleRegion(field, rx + spanW * 0.12, ry - lineStep * 0.42, xRight, ry + lineStep * 0.42, width, drawH)
 
-        // Strength = how visibly bold/opaque the word should be on this canvas bg
-        const toneStrength = lightBg ? 1 - sample.luma : sample.luma
+        const rawTone = lightBg ? 1 - sampleMid.luma : sampleMid.luma
+        const toneStrength = smoothstep(rawTone)
         const edgeBoostVal =
           state.mode === 'contour-sharp'
-            ? sample.edge * (0.55 + edgeStrength * 0.65)
-            : sample.edge * edgeStrength * 0.45
-        const prominence = Math.max(0, Math.min(1, toneStrength * 0.94 + edgeBoostVal))
+            ? sampleMid.edge * (0.48 + edgeStrength * 0.58)
+            : sampleMid.edge * edgeStrength * 0.38
+        const prominence = Math.max(0, Math.min(1, toneStrength * 0.92 + edgeBoostVal))
 
         let opacity = 0.08 + Math.pow(prominence, 1.05) * 0.92
         let fontSize = baseFontPx
         let fontWeight = state.boldWeight ? (prominence > 0.36 ? 700 : 500) : 400
 
         if (state.mode === 'sculpted-ink') {
-          fontSize = baseFontPx * (0.72 + prominence * 0.38)
+          fontSize = baseFontPx * (0.76 + prominence * 0.34)
           fontWeight = prominence > 0.52 ? 800 : prominence > 0.28 ? 600 : 400
-          opacity = 0.07 + Math.pow(prominence, 1.15) * 0.93
+          opacity = 0.08 + Math.pow(prominence, 1.1) * 0.92
         } else if (state.mode === 'contour-sharp') {
-          fontSize = baseFontPx * (0.86 + Math.min(0.22, edgeBoostVal * 0.3 + prominence * 0.14))
-          fontWeight = sample.edge > 0.26 || prominence > 0.48 ? 800 : 500
-          opacity = 0.09 + Math.pow(prominence, 1.0) * 0.91
+          fontSize = baseFontPx * (0.86 + Math.min(0.2, edgeBoostVal * 0.26 + prominence * 0.14))
+          fontWeight = sampleMid.edge > 0.26 || prominence > 0.46 ? 800 : 500
+          opacity = 0.09 + Math.pow(prominence, 0.98) * 0.91
         } else if (state.mode === 'micro-dense') {
-          opacity = 0.12 + Math.pow(prominence, 0.9) * 0.88
+          opacity = 0.12 + Math.pow(prominence, 0.92) * 0.88
         }
 
-        let color: string
+        let colorStart: string
+        let colorMid: string
+        let colorEnd: string
         if (state.colorMode === 'photo') {
-          const [br, bg, bb] = boostRgb(sample.r, sample.g, sample.b, lightBg, state.contrast / 100 - 1)
-          color = `rgb(${br},${bg},${bb})`
+          const boost = state.contrast / 100 - 1
+          const [lr, lg, lb] = boostRgb(sampleLeft.r, sampleLeft.g, sampleLeft.b, lightBg, boost)
+          const [mr, mg, mb] = boostRgb(sampleMid.r, sampleMid.g, sampleMid.b, lightBg, boost)
+          const [rr, rg, rb] = boostRgb(sampleRight.r, sampleRight.g, sampleRight.b, lightBg, boost)
+          colorStart = `rgb(${lr},${lg},${lb})`
+          colorMid = `rgb(${mr},${mg},${mb})`
+          colorEnd = `rgb(${rr},${rg},${rb})`
         } else {
-          color = `rgb(${inkR},${inkG},${inkB})`
+          const mono = `rgb(${inkR},${inkG},${inkB})`
+          colorStart = mono
+          colorMid = mono
+          colorEnd = mono
         }
 
         words.push({
           text: tok.text,
+          langCode: tok.langCode,
           x: cx,
           y: cy,
+          width: textWidth,
           fontSize,
           fontWeight,
           fontFamily: tok.fontFamily,
           dir: tok.dir,
-          color,
+          colorStart,
+          colorMid,
+          colorEnd,
           opacity: Math.max(0.05, Math.min(1, opacity)),
         })
       }
 
+      currRowSpans.push({ x0: x, x1: x + textWidth + gap, langCode: tok.langCode })
       x += textWidth + gap
     }
+    prevRowSpans = currRowSpans
     rowIdx++
   }
 
@@ -589,11 +672,9 @@ export function renderTextPortrait(
 
   const layout = computePortraitLayout(state, photo, targetWidth, ctx)
 
-  // Solid background
   ctx.fillStyle = state.bgHex
   ctx.fillRect(0, 0, width, height)
 
-  // Optional source photo underlay (strictly 0% by default so image is 100% pure text!)
   if (peekOriginal) {
     ctx.drawImage(layout.field.sourceCanvas, 0, 0, width, drawH)
     return
@@ -605,7 +686,6 @@ export function renderTextPortrait(
     ctx.restore()
   }
 
-  // Render pure multilingual text portrait
   ctx.save()
   ctx.beginPath()
   ctx.rect(0, 0, width, drawH)
@@ -622,18 +702,27 @@ export function renderTextPortrait(
 
   for (const w of layout.words) {
     ctx.globalAlpha = w.opacity
-    ctx.fillStyle = w.color
     ctx.font = `${w.fontWeight} ${w.fontSize.toFixed(1)}px ${w.fontFamily}`
     ctx.direction = w.dir
+
+    // Smooth per-word linear RGB gradient makes facial shading glide fluidly inside every word
+    if (state.colorMode === 'photo' && w.colorStart !== w.colorEnd) {
+      const grad = ctx.createLinearGradient(w.x - w.width / 2, w.y, w.x + w.width / 2, w.y)
+      grad.addColorStop(0, w.colorStart)
+      grad.addColorStop(0.5, w.colorMid)
+      grad.addColorStop(1, w.colorEnd)
+      ctx.fillStyle = grad
+    } else {
+      ctx.fillStyle = w.colorMid
+    }
     ctx.fillText(w.text, w.x, w.y)
   }
   ctx.direction = 'ltr'
   ctx.restore()
 
-  // Optional subtle gallery caption strip below portrait
   if (state.showCaption && state.captionText.trim()) {
     ctx.save()
-    ctx.globalAlpha = 0.72
+    ctx.globalAlpha = 0.76
     ctx.fillStyle = isLightHex(state.bgHex) ? '#3b3530' : '#efe7dd'
     ctx.font = `500 ${Math.max(11, 16 * scale)}px Georgia, serif`
     ctx.textAlign = 'center'
@@ -673,13 +762,13 @@ export function renderTextPortraitSvg(state: StudioState, photo: HTMLImageElemen
     .map(w => {
       const fam = escapeXml(w.fontFamily)
       const dirAttr = w.dir === 'rtl' ? ' direction="rtl"' : ''
-      return `<text x="${w.x.toFixed(1)}" y="${w.y.toFixed(1)}" font-family="${fam}" font-size="${w.fontSize.toFixed(1)}" font-weight="${w.fontWeight}" fill="${w.color}" fill-opacity="${w.opacity.toFixed(2)}" text-anchor="middle" dominant-baseline="middle"${dirAttr}>${escapeXml(w.text)}</text>`
+      return `<text x="${w.x.toFixed(1)}" y="${w.y.toFixed(1)}" font-family="${fam}" font-size="${w.fontSize.toFixed(1)}" font-weight="${w.fontWeight}" fill="${w.colorMid}" fill-opacity="${w.opacity.toFixed(2)}" text-anchor="middle" dominant-baseline="middle"${dirAttr}>${escapeXml(w.text)}</text>`
     })
     .join('\n  ')
 
   const captionNode =
     state.showCaption && state.captionText.trim()
-      ? `<text x="${(layout.width / 2).toFixed(1)}" y="${(drawH + captionSpace * 0.52).toFixed(1)}" font-family="Georgia, serif" font-size="${Math.max(11, 16 * scale).toFixed(1)}" fill="${isLightHex(state.bgHex) ? '#3b3530' : '#efe7dd'}" fill-opacity="0.72" text-anchor="middle" dominant-baseline="middle">${escapeXml(state.captionText.trim())}</text>`
+      ? `<text x="${(layout.width / 2).toFixed(1)}" y="${(drawH + captionSpace * 0.52).toFixed(1)}" font-family="Georgia, serif" font-size="${Math.max(11, 16 * scale).toFixed(1)}" fill="${isLightHex(state.bgHex) ? '#3b3530' : '#efe7dd'}" fill-opacity="0.76" text-anchor="middle" dominant-baseline="middle">${escapeXml(state.captionText.trim())}</text>`
       : ''
 
   return `<?xml version="1.0" encoding="UTF-8"?>

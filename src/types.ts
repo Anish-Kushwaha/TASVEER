@@ -2,7 +2,7 @@ export type Theme = 'light' | 'dark'
 export type UiLanguage = 'en' | 'hi'
 export type Tab = 'words' | 'style' | 'photo' | 'export'
 export type PortraitMode = 'color-words' | 'sculpted-ink' | 'contour-sharp' | 'micro-dense'
-export type MixMode = 'sequence' | 'mixed' | 'bands'
+export type MixMode = 'diverse' | 'sequence' | 'mixed' | 'bands'
 export type DemoPortrait = 'portrait' | 'couple'
 export type ExportFormat = 'image/png' | 'image/jpeg' | 'image/webp'
 
