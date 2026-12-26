@@ -1,38 +1,31 @@
 import QRCode from 'qrcode'
-import {
-  COLLAGE_OPTIONS,
-  DECORATION_OPTIONS,
-  EFFECT_OPTIONS,
-  FRAME_OPTIONS,
-  TEMPLATES,
-  type CollageLayout,
-  type DecorativeSticker,
-  type EffectPreset,
-  type FrameStyle,
-  type StudioState,
-} from '../types'
+import { MULTILINGUAL_SCRIPTS } from '../data/multilingual'
+import { MODE_OPTIONS, type MixMode, type PortraitMode, type StudioState } from '../types'
 
 /**
- * Compact, privacy-safe design configuration shared via QR code or URL hash.
- * Explicitly excludes photos, filenames, EXIF metadata, and user message text.
+ * Compact, privacy-safe text-portrait visual recipe for QR code / URL hash.
+ * Explicitly excludes uploaded photos, filenames, EXIF, and user message text.
  */
 export interface DesignPresetPayload {
-  v: 1
-  tpl: string
-  fr: FrameStyle
-  dc: DecorativeSticker
-  cl: CollageLayout
-  ef: EffectPreset
-  ei: number
+  v: 2
+  m: PortraitMode
+  mx: MixMode
+  cm: 'photo' | 'mono'
+  ink: string
+  bg: string
+  fs: number
+  ld: number
+  eb: number
+  fa: number
+  bw: boolean
   b: number
   c: number
-  s: number
-  w: number
-  g: number
-  vn: number
+  gm: number
+  iv: boolean
   r: string
   rw: number
   rh: number
+  lg: string[]
 }
 
 function toBase64Url(input: string): string {
@@ -56,24 +49,31 @@ function clamp(n: unknown, min: number, max: number, fallback: number): number {
   return Math.max(min, Math.min(max, num))
 }
 
+function validHex(value: unknown, fallback: string): string {
+  return typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value) ? value : fallback
+}
+
 export function encodeDesignConfig(state: StudioState): string {
   const payload: DesignPresetPayload = {
-    v: 1,
-    tpl: state.selectedTemplate,
-    fr: state.frameStyle,
-    dc: state.decoration,
-    cl: state.collageLayout,
-    ef: state.effect,
-    ei: Math.round(state.effectIntensity),
+    v: 2,
+    m: state.mode,
+    mx: state.mixMode,
+    cm: state.colorMode,
+    ink: state.inkHex,
+    bg: state.bgHex,
+    fs: Math.round(state.fontSize),
+    ld: Math.round(state.lineDensity),
+    eb: Math.round(state.edgeBoost),
+    fa: Math.round(state.flowAngle),
+    bw: state.boldWeight,
     b: Math.round(state.brightness),
     c: Math.round(state.contrast),
-    s: Math.round(state.saturation),
-    w: Math.round(state.warmth),
-    g: Math.round(state.grain),
-    vn: Math.round(state.vignette),
+    gm: Math.round(state.gamma),
+    iv: state.invertTones,
     r: state.ratio,
     rw: Math.round(state.customRatioW),
     rh: Math.round(state.customRatioH),
+    lg: state.enabledLangs.filter(code => MULTILINGUAL_SCRIPTS.some(s => s.code === code)),
   }
   return toBase64Url(JSON.stringify(payload))
 }
@@ -83,33 +83,35 @@ export function decodeDesignConfig(raw: string): Partial<StudioState> | null {
     const token = raw.startsWith('#preset=') ? raw.slice('#preset='.length) : raw.startsWith('preset=') ? raw.slice('preset='.length) : raw
     if (!token || token.length > 1024) return null
     const parsed = JSON.parse(fromBase64Url(token)) as Record<string, unknown>
-    if (parsed.v !== 1) return null
+    if (parsed.v !== 2) return null
 
-    const tpl = TEMPLATES.some(item => item.name === parsed.tpl) ? String(parsed.tpl) : TEMPLATES[0].name
-    const fr = FRAME_OPTIONS.some(item => item.id === parsed.fr) ? (parsed.fr as FrameStyle) : 'classic-white'
-    const dc = DECORATION_OPTIONS.some(item => item.id === parsed.dc) ? (parsed.dc as DecorativeSticker) : 'none'
-    const cl = COLLAGE_OPTIONS.some(item => item.id === parsed.cl) ? (parsed.cl as CollageLayout) : 'single'
-    const ef = EFFECT_OPTIONS.some(item => item.id === parsed.ef) ? (parsed.ef as EffectPreset) : 'none'
+    const mode = MODE_OPTIONS.some(item => item.id === parsed.m) ? (parsed.m as PortraitMode) : 'color-words'
+    const mixMode: MixMode = parsed.mx === 'mixed' || parsed.mx === 'bands' ? parsed.mx : 'sequence'
+    const colorMode: 'photo' | 'mono' = parsed.cm === 'mono' ? 'mono' : 'photo'
     const ratio = typeof parsed.r === 'string' && (/^\d{1,2}:\d{1,2}$/.test(parsed.r) || parsed.r === 'custom') ? parsed.r : '4:5'
+    const validCodes = Array.isArray(parsed.lg)
+      ? parsed.lg.filter((c): c is string => typeof c === 'string' && MULTILINGUAL_SCRIPTS.some(s => s.code === c))
+      : undefined
 
     return {
-      selectedTemplate: tpl,
-      frameStyle: fr,
-      frameVisible: fr !== 'none',
-      decoration: dc,
-      decorationVisible: dc !== 'none',
-      collageLayout: cl,
-      effect: ef,
-      effectIntensity: clamp(parsed.ei, 0, 100, 40),
-      brightness: clamp(parsed.b, 50, 150, 100),
-      contrast: clamp(parsed.c, 50, 150, 100),
-      saturation: clamp(parsed.s, 0, 200, 100),
-      warmth: clamp(parsed.w, -50, 50, 0),
-      grain: clamp(parsed.g, 0, 100, 0),
-      vignette: clamp(parsed.vn, 0, 100, 0),
+      mode,
+      mixMode,
+      colorMode,
+      inkHex: validHex(parsed.ink, '#f5efe6'),
+      bgHex: validHex(parsed.bg, '#0d0c0b'),
+      fontSize: clamp(parsed.fs, 7, 26, 13),
+      lineDensity: clamp(parsed.ld, 85, 150, 108),
+      edgeBoost: clamp(parsed.eb, 0, 100, 45),
+      flowAngle: clamp(parsed.fa, -20, 20, 0),
+      boldWeight: Boolean(parsed.bw),
+      brightness: clamp(parsed.b, 50, 160, 108),
+      contrast: clamp(parsed.c, 50, 200, 128),
+      gamma: clamp(parsed.gm, 50, 180, 95),
+      invertTones: Boolean(parsed.iv),
       ratio,
       customRatioW: clamp(parsed.rw, 1, 30, 4),
       customRatioH: clamp(parsed.rh, 1, 30, 5),
+      ...(validCodes && validCodes.length > 0 ? { enabledLangs: validCodes } : {}),
     }
   } catch {
     return null
@@ -126,9 +128,6 @@ export async function renderPresetQrDataUrl(url: string): Promise<string> {
     width: 220,
     margin: 2,
     errorCorrectionLevel: 'M',
-    color: {
-      dark: '#282521',
-      light: '#fffdfa',
-    },
+    color: { dark: '#282521', light: '#fffdfa' },
   })
 }
