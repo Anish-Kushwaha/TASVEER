@@ -86,7 +86,8 @@ export function decodeDesignConfig(raw: string): Partial<StudioState> | null {
     if (parsed.v !== 2) return null
 
     const mode = MODE_OPTIONS.some(item => item.id === parsed.m) ? (parsed.m as PortraitMode) : 'color-words'
-    const mixMode: MixMode = parsed.mx === 'mixed' || parsed.mx === 'bands' ? parsed.mx : 'sequence'
+    const mixMode: MixMode =
+      parsed.mx === 'sequence' || parsed.mx === 'mixed' || parsed.mx === 'bands' ? parsed.mx : 'diverse'
     const colorMode: 'photo' | 'mono' = parsed.cm === 'mono' ? 'mono' : 'photo'
     const ratio = typeof parsed.r === 'string' && (/^\d{1,2}:\d{1,2}$/.test(parsed.r) || parsed.r === 'custom') ? parsed.r : '4:5'
     const validCodes = Array.isArray(parsed.lg)

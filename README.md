@@ -2,18 +2,21 @@
 
 **Har Tasveer Mein Ek Kahani.**
 
-TASVEER is a free, open-source, privacy-first **Multilingual Text Portrait Studio** by **ANISH ENTERPRISES**. Upload any photograph and **rebuild the entire person purely out of repeating words with the same meaning across multiple languages** — directly in your browser, with zero backend, zero uploads, and zero tracking.
+TASVEER is a free, open-source, privacy-first **Multilingual Text Portrait Studio** by **ANISH ENTERPRISES**. Upload any photograph and **rebuild the entire person purely out of repeating words with the same meaning across 36 world & Indian languages** — directly in your browser, with zero backend, zero uploads, and zero tracking.
 
 **Live app:** https://anish-kushwaha.online/TASVEER/
 
 ## Core capabilities
-- **100% Pure-Text Portrait Reconstruction** (`src/canvas/textPortraitEngine.ts`): samples RGB color, perceptual luminance, and Sobel facial contours (`eyes`, `nose`, `lips`, `hair`, `silhouette`) so the entire portrait is formed completely out of typography (`0%` photo underlay by default).
-- **19 Languages & Offline Meaning Packs** (`src/data/multilingual.ts`): English, Hindi (`हिन्दी`), Urdu (`اردو` RTL), Bengali (`বাংলা`), Punjabi (`ਪੰਜਾਬੀ`), Marathi (`मराठी`), Tamil (`தமிழ்`), Telugu (`తెలుగు`), Sanskrit (`संस्कृतम्`), Arabic (`العربية` RTL), French, Spanish, Italian, German, Portuguese, Russian, Japanese (`日本語`), Korean (`한국어`), and Chinese (`中文`).
-  - Includes 10 ready multilingual phrase packs (`I love you`, `Forever yours`, `Every photo tells a story`, `Happy Birthday`, `Keep smiling`, `Family`, `Thank you`, `Friends forever`, `Peace and light`, `You are my everything`) + offline word glossary.
-  - Because TASVEER has **zero backend or paid translation APIs**, arbitrary custom sentences outside the offline packs stay editable per language without ever sending text online.
-- **4 Pure-Text Rendering Modes**: `Color Text` (full photo RGB in words), `Sculpted Ink` (single luxury ink sculpted by size/weight/opacity), `Contour Sharp` (Sobel edge-boosted portraits), and `Micro Text` (ultra-dense fine calligram).
-- **Infinite-Resolution Vector SVG Export**: downloads real `<text>` elements for razor-sharp framing at any poster size, alongside high-res **PNG / JPEG / WebP** (EXIF stripped), **Web Share API**, **self-contained HTML poster**, **Design Recipe QR** (visual settings only — never photos or messages), and opt-in **IndexedDB / JSON** local projects.
-- **Inspect & Compare**: `1× / 2× / 3×` word zoom inspection, hold-to-peek original photo, drag-to-reposition, Undo/Redo, light/dark themes, and English/Hindi UI toggle.
+- **Fluid Pure-Text Portrait Engine (`v0.4`)** (`src/canvas/textPortraitEngine.ts`):
+  - **Gaussian luminance smoothing** + **smoothstep tone curves** + **Sobel facial contour boosting** so faces, eyes, lips, and shadows glide smoothly without jagged pixel steps (`0%` photo underlay by default).
+  - **Per-word linear RGB gradient shading** samples left, center, and right colors under every single word so color flows naturally across cheekbones and eyelids.
+  - **Smart Anti-Repeat Deck + Golden-Ratio Row Stagger**: guarantees every active language cycles before repeating, avoiding horizontal repeats and vertical row stacking.
+- **36 Languages & Offline Meaning Packs** (`src/data/multilingual.ts`):
+  - **13 Indian languages** (`हिन्दी`, `اردو`, `বাংলা`, `ਪੰਜਾਬੀ`, `मराठी`, `ગુજરાતી`, `தமிழ்`, `తెలుగు`, `ಕನ್ನಡ`, `മലയാളം`, `ଓଡ଼ିଆ`, `অসমীয়া`, `संस्कृतम्`) + **English** + **22 global languages** (`العربية`, `فارسی`, `עברית`, `Türkçe`, `Français`, `Español`, `Italiano`, `Deutsch`, `Português`, `Nederlands`, `Polski`, `Svenska`, `Ελληνικά`, `Русский`, `Українська`, `Kiswahili`, `Bahasa Indonesia`, `Tiếng Việt`, `ไทย`, `日本語`, `한국어`, `中文`).
+  - Proper **RTL rendering** for Urdu, Arabic, Persian, and Hebrew.
+  - **10 ready same-meaning phrase packs** + offline word glossary (all 36 languages enabled by default for maximum variety). Custom phrases outside the offline library remain editable per language without any external API call.
+- **4 Pure-Text Rendering Modes**: `Contour Sharp`, `Color Text`, `Sculpted Ink`, and `Micro Text`.
+- **Exports & Privacy**: infinitely scalable **Vector SVG** (`<text>` nodes), high-res **PNG / JPEG / WebP** (EXIF stripped), Web Share API, self-contained HTML poster, privacy-safe **Design Recipe QR** (settings + language codes only — never photos or messages), and opt-in **IndexedDB / `.tasveer.json`** local projects.
 
 ## Development & Tests
 ```bash

@@ -127,14 +127,14 @@ function App() {
 
   useEffect(() => () => { if (photo && photo.startsWith('blob:')) URL.revokeObjectURL(photo) }, [photo])
 
-  // Render live text portrait preview
+  // Render live text portrait preview smoothly via rAF
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
-    const id = window.setTimeout(() => {
+    const raf = window.requestAnimationFrame(() => {
       renderTextPortrait(canvas, studio, photoEl, 960, peekOriginal)
-    }, 16)
-    return () => window.clearTimeout(id)
+    })
+    return () => window.cancelAnimationFrame(raf)
   }, [studio, photoEl, peekOriginal])
 
   // Generate QR recipe when Save tab opens or style changes
@@ -192,18 +192,18 @@ function App() {
       phraseInput: pack.label,
       translations: { ...pack.translations },
     }))
-    setMatchNotice(`Loaded "${pack.label}" across all 19 languages offline.`)
+    setMatchNotice(`Loaded "${pack.label}" across all 36 languages offline.`)
   }
 
   function handleAutoTranslate() {
     const result = autoTranslateOffline(studio.phraseInput)
     if (result.matched === 'pack') {
       updateStudio(prev => ({ ...prev, translations: { ...result.translations } }))
-      setMatchNotice('Matched an offline multilingual pack across 19 languages.')
-      showToast('Auto-filled 19 languages offline!')
+      setMatchNotice('Matched an offline multilingual pack across 36 languages.')
+      showToast('Auto-filled 36 languages offline!')
     } else if (result.matched === 'glossary') {
       updateStudio(prev => ({ ...prev, translations: { ...result.translations } }))
-      setMatchNotice('Matched offline word glossary across 19 languages.')
+      setMatchNotice('Matched offline word glossary across 36 languages.')
       showToast('Filled matching glossary words!')
     } else {
       updateStudio(prev => ({
@@ -516,6 +516,11 @@ function App() {
 
                 <div className="section-line"><span>{t(lang, 'activeLanguages')}</span><span className="count-tag">{studio.enabledLangs.length}/{MULTILINGUAL_SCRIPTS.length}</span></div>
                 <div className="chip-grid">
+                  <button className="mini-chip chip-accent" onClick={() => updateStudio(prev => ({ ...prev, enabledLangs: MULTILINGUAL_SCRIPTS.map(m => m.code) }))}>All 36</button>
+                  <button className="mini-chip" onClick={() => updateStudio(prev => ({ ...prev, enabledLangs: ['hi', 'ur', 'bn', 'pa', 'mr', 'gu', 'ta', 'te', 'kn', 'ml', 'or', 'as', 'sa'] }))}>Indian 13</button>
+                  <button className="mini-chip" onClick={() => updateStudio(prev => ({ ...prev, enabledLangs: ['en', 'hi', 'ur', 'fr', 'es', 'ar', 'fa', 'ja', 'ko', 'ru'] }))}>Global 10</button>
+                </div>
+                <div className="chip-grid">
                   {MULTILINGUAL_SCRIPTS.map(m => {
                     const active = studio.enabledLangs.includes(m.code)
                     return (
@@ -613,12 +618,12 @@ function App() {
 
                 <div className="section-line"><span>{t(lang, 'mixMode')}</span></div>
                 <div className="chip-grid">
-                  {([['sequence', 'Order'], ['mixed', 'Shuffled'], ['bands', 'Language bands']] as [MixMode, string][]).map(([id, label]) => (
+                  {([['diverse', 'Smart diverse'], ['sequence', 'Order'], ['mixed', 'Shuffled'], ['bands', 'Language bands']] as [MixMode, string][]).map(([id, label]) => (
                     <button key={id} className={`mini-chip ${studio.mixMode === id ? 'chip-active' : ''}`} onClick={() => updateStudio(prev => ({ ...prev, mixMode: id }))}>{label}</button>
                   ))}
                 </div>
 
-                <label className="range-control"><span>{t(lang, 'wordSize')}<small>{studio.fontSize}px</small></span><input type="range" min="7" max="24" value={studio.fontSize} onChange={e => updateStudio(prev => ({ ...prev, fontSize: Number(e.target.value) }), false)} /></label>
+                <label className="range-control"><span>{t(lang, 'wordSize')}<small>{studio.fontSize}px</small></span><input type="range" min="7" max="24" step="0.5" value={studio.fontSize} onChange={e => updateStudio(prev => ({ ...prev, fontSize: Number(e.target.value) }), false)} /></label>
                 <label className="range-control"><span>{t(lang, 'lineDensity')}<small>{studio.lineDensity}%</small></span><input type="range" min="85" max="150" value={studio.lineDensity} onChange={e => updateStudio(prev => ({ ...prev, lineDensity: Number(e.target.value) }), false)} /></label>
                 <label className="range-control"><span>{t(lang, 'edgeBoost')}<small>{studio.edgeBoost}%</small></span><input type="range" min="0" max="100" value={studio.edgeBoost} onChange={e => updateStudio(prev => ({ ...prev, edgeBoost: Number(e.target.value) }), false)} /></label>
                 <label className="range-control"><span>{t(lang, 'flowAngle')}<small>{studio.flowAngle}°</small></span><input type="range" min="-20" max="20" value={studio.flowAngle} onChange={e => updateStudio(prev => ({ ...prev, flowAngle: Number(e.target.value) }), false)} /></label>

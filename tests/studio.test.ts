@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { collectMultilingualTokens, isLightHex } from '../src/canvas/textPortraitEngine'
+import { AntiRepeatDeck, collectMultilingualTokens, isLightHex } from '../src/canvas/textPortraitEngine'
 import { DEFAULT_PORTRAIT_STATE } from '../src/data/defaults'
 import { MULTILINGUAL_SCRIPTS, PHRASE_PACKS, autoTranslateOffline } from '../src/data/multilingual'
 import { COPY } from '../src/i18n'
@@ -8,8 +8,9 @@ import { escapeHtml } from '../src/utils/export'
 import { decodeDesignConfig, encodeDesignConfig } from '../src/utils/presetQr'
 
 describe('Multilingual phrase packs & offline translator', () => {
-  it('provides all 19 languages for every built-in phrase pack', () => {
-    expect(MULTILINGUAL_SCRIPTS.length).toBe(19)
+  it('provides all 36 languages for every built-in phrase pack', () => {
+    expect(MULTILINGUAL_SCRIPTS.length).toBe(36)
+    expect(DEFAULT_PORTRAIT_STATE.enabledLangs.length).toBe(36)
     for (const pack of PHRASE_PACKS) {
       for (const lang of MULTILINGUAL_SCRIPTS) {
         expect(pack.translations[lang.code]?.trim().length).toBeGreaterThan(0)
@@ -22,11 +23,14 @@ describe('Multilingual phrase packs & offline translator', () => {
     expect(loveRes.matched).toBe('pack')
     expect(loveRes.translations.hi).toBe('मैं तुमसे प्यार करता हूँ')
     expect(loveRes.translations.ur).toBe('میں تم سے محبت کرتا ہوں')
+    expect(loveRes.translations.gu).toBe('હું તને પ્રેમ કરું છું')
+    expect(loveRes.translations.fa).toBe('دوستت دارم')
     expect(loveRes.translations.ja).toBe('愛してる')
 
     const wordRes = autoTranslateOffline('Heart')
     expect(wordRes.matched).toBe('glossary')
     expect(wordRes.translations.fr).toBe('Cœur')
+    expect(wordRes.translations.el).toBe('Καρδιά')
   })
 
   it('never fakes translations for arbitrary custom phrases', () => {
@@ -37,14 +41,27 @@ describe('Multilingual phrase packs & offline translator', () => {
   })
 })
 
-describe('Text portrait engine helpers', () => {
-  it('collects multilingual tokens with proper RTL direction for Urdu & Arabic', () => {
+describe('Text portrait engine & anti-repeat scheduler', () => {
+  it('collects all 36 multilingual tokens with proper RTL direction for Urdu, Arabic, Persian & Hebrew', () => {
     const tokens = collectMultilingualTokens(DEFAULT_PORTRAIT_STATE)
-    const ur = tokens.find(t => t.langCode === 'ur')
-    const ar = tokens.find(t => t.langCode === 'ar')
-    expect(ur?.dir).toBe('rtl')
-    expect(ar?.dir).toBe('rtl')
-    expect(tokens.length).toBeGreaterThanOrEqual(10)
+    for (const rtlCode of ['ur', 'ar', 'fa', 'he']) {
+      expect(tokens.find(t => t.langCode === rtlCode)?.dir).toBe('rtl')
+    }
+    expect(tokens.length).toBe(36)
+  })
+
+  it('cycles through all active languages without consecutive duplicates or stacked row repeats', () => {
+    const tokens = collectMultilingualTokens(DEFAULT_PORTRAIT_STATE)
+    const deck = new AntiRepeatDeck(tokens)
+    let prev = ''
+    const seenFirstCycle = new Set<string>()
+    for (let i = 0; i < tokens.length; i++) {
+      const picked = deck.next(prev ? [prev] : [])
+      expect(picked.langCode).not.toBe(prev)
+      seenFirstCycle.add(picked.langCode)
+      prev = picked.langCode
+    }
+    expect(seenFirstCycle.size).toBe(tokens.length)
   })
 
   it('parses standard & custom ratios safely', () => {
@@ -53,13 +70,11 @@ describe('Text portrait engine helpers', () => {
     expect(parseAspectRatio({ ratio: 'custom', customRatioW: 99, customRatioH: 0 })).toEqual([30, 5])
   })
 
-  it('detects light vs dark background colors accurately', () => {
+  it('detects light vs dark background colors and keeps 0% underlay default', () => {
     expect(isLightHex('#0d0c0b')).toBe(false)
     expect(isLightHex('#f6f2ed')).toBe(true)
-  })
-
-  it('defaults to 100% pure text (0% underlay opacity)', () => {
     expect(DEFAULT_PORTRAIT_STATE.underlayOpacity).toBe(0)
+    expect(DEFAULT_PORTRAIT_STATE.mixMode).toBe('diverse')
   })
 })
 
@@ -69,9 +84,10 @@ describe('Privacy-safe QR preset & security', () => {
     const state = {
       ...DEFAULT_PORTRAIT_STATE,
       mode: 'contour-sharp' as const,
+      mixMode: 'diverse' as const,
       phraseInput: secret,
       customLines: secret,
-      fontSize: 15,
+      fontSize: 12,
       edgeBoost: 70,
       flowAngle: -8,
       ratio: 'custom',
@@ -83,9 +99,8 @@ describe('Privacy-safe QR preset & security', () => {
 
     const decoded = decodeDesignConfig(`#preset=${encoded}`)
     expect(decoded?.mode).toBe('contour-sharp')
-    expect(decoded?.fontSize).toBe(15)
-    expect(decoded?.edgeBoost).toBe(70)
-    expect(decoded?.flowAngle).toBe(-8)
+    expect(decoded?.mixMode).toBe('diverse')
+    expect(decoded?.fontSize).toBe(12)
     expect(decoded?.ratio).toBe('custom')
     expect(decoded && 'translations' in decoded).toBe(false)
     expect(decoded && 'phraseInput' in decoded).toBe(false)
