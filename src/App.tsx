@@ -1,97 +1,65 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  AlignCenter, AlignLeft, AlignRight, Aperture, ArrowDown, ArrowRight, ArrowUp,
-  Check, CloudOff, Copy, Download, Eye, EyeOff, FileCode2, FlipHorizontal, FlipVertical,
-  FolderOpen, Frame, Heart, ImagePlus, Languages, Layers3, LockKeyhole, Menu, Moon,
-  Play, Plus, QrCode, Redo2, RotateCw, Save, Share2, SlidersHorizontal, Sparkles, Sun,
-  Trash2, Type, Undo2, X,
+  Aperture, ArrowRight, Check, CloudOff, Copy, Download, Eye, FileCode2,
+  FlipHorizontal, FolderOpen, Heart, ImagePlus, Languages, LockKeyhole, Moon,
+  QrCode, Redo2, RotateCw, Save, Share2, SlidersHorizontal, Sparkles, Sun,
+  Trash2, Undo2, Wand2, ZoomIn,
 } from 'lucide-react'
-import { renderComposition } from './canvas/renderComposition'
+import { renderTextPortrait } from './canvas/textPortraitEngine'
+import { DEFAULT_PORTRAIT_STATE } from './data/defaults'
+import {
+  MULTILINGUAL_SCRIPTS, PHRASE_PACKS, autoTranslateOffline,
+} from './data/multilingual'
 import { t } from './i18n'
 import {
-  ANIMATION_OPTIONS, CATEGORIES, COLLAGE_OPTIONS, COLOR_PRESETS, DECORATION_OPTIONS,
-  DEFAULT_STUDIO_STATE, EFFECT_OPTIONS, FONT_OPTIONS, FRAME_OPTIONS, RATIOS, TEMPLATES,
-  createTextLayer, getCollageSlotCount,
-  type ExportFormat, type Language, type LocalProjectRecord, type StudioState, type Tab,
-  type TextAnimation, type TextLayer, type Theme,
+  BG_SWATCHES, MODE_OPTIONS, PALETTE_PRESETS, RATIOS,
+  type DemoPortrait, type LocalProjectRecord, type MixMode, type StudioState,
+  type Tab, type Theme, type UiLanguage,
 } from './types'
 import {
-  downloadBlob, exportMemoryCardHtml, exportProjectJson, isWebpSupported,
-  loadImageElement, renderToBlob, shareOrDownload,
+  downloadBlob, exportMemoryCardHtml, exportPortraitSvg, exportProjectJson,
+  isWebpSupported, loadImageElement, renderPortraitToBlob, shareOrDownload,
 } from './utils/export'
 import { buildPresetShareUrl, decodeDesignConfig, renderPresetQrDataUrl } from './utils/presetQr'
 import { deleteLocalProject, listLocalProjects, saveLocalProject } from './utils/storage'
 
-const MAX_HISTORY = 40
-const EMPTY_SLOTS = [null, null, null, null] as (string | null)[]
-const EMPTY_ELS = [null, null, null, null] as (HTMLImageElement | null)[]
-const EMPTY_NAMES = ['', '', '', '']
+const MAX_HISTORY = 35
 
 function App() {
-  const [theme, setTheme] = useState<Theme>(() => {
-    const saved = localStorage.getItem('tasveer-theme')
-    return saved === 'dark' ? 'dark' : 'light'
-  })
-  const [lang, setLang] = useState<Language>(() => {
-    const saved = localStorage.getItem('tasveer-lang')
-    return saved === 'hi' ? 'hi' : 'en'
-  })
-  const [tab, setTab] = useState<Tab>('templates')
-  const [category, setCategory] = useState('All')
-  const [menuOpen, setMenuOpen] = useState(false)
-  const [studio, setStudio] = useState<StudioState>(DEFAULT_STUDIO_STATE)
+  const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem('tasveer-theme') === 'dark' ? 'dark' : 'light'))
+  const [lang, setLang] = useState<UiLanguage>(() => (localStorage.getItem('tasveer-lang') === 'hi' ? 'hi' : 'en'))
+  const [tab, setTab] = useState<Tab>('words')
+  const [studio, setStudio] = useState<StudioState>(DEFAULT_PORTRAIT_STATE)
   const [past, setPast] = useState<StudioState[]>([])
   const [future, setFuture] = useState<StudioState[]>([])
 
-  const [photos, setPhotos] = useState<(string | null)[]>(EMPTY_SLOTS)
-  const [photoEls, setPhotoEls] = useState<(HTMLImageElement | null)[]>(EMPTY_ELS)
-  const [fileNames, setFileNames] = useState<string[]>(EMPTY_NAMES)
-  const [activeSlot, setActiveSlot] = useState(0)
+  const [photo, setPhoto] = useState<string | null>(null)
+  const [photoEl, setPhotoEl] = useState<HTMLImageElement | null>(null)
+  const [fileName, setFileName] = useState('')
   const [dragOver, setDragOver] = useState(false)
+  const [peekOriginal, setPeekOriginal] = useState(false)
+  const [inspectZoom, setInspectZoom] = useState<1 | 2 | 3>(1)
 
-  const [selectedTextId, setSelectedTextId] = useState<string | null>(null)
-  const [toast, setToast] = useState<string | null>(null)
-  const [exportOpen, setExportOpen] = useState(false)
-  const [exportFormat, setExportFormat] = useState<ExportFormat>('image/jpeg')
-  const [exportWidth, setExportWidth] = useState(1800)
-  const [exportQuality, setExportQuality] = useState(92)
+  const [exportWidth, setExportWidth] = useState(2200)
   const [exporting, setExporting] = useState(false)
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null)
   const [presetUrl, setPresetUrl] = useState('')
-  const [animProgress, setAnimProgress] = useState(1)
-  const [playingAnim, setPlayingAnim] = useState(false)
+  const [toast, setToast] = useState<string | null>(null)
+  const [matchNotice, setMatchNotice] = useState<string>('')
 
   const [savedProjects, setSavedProjects] = useState<LocalProjectRecord[]>([])
-  const [projectName, setProjectName] = useState('Untitled moment')
+  const [projectName, setProjectName] = useState('My text portrait')
   const [saveWithPhoto, setSaveWithPhoto] = useState(false)
 
   const webpOk = useMemo(() => isWebpSupported(), [])
   const inputRef = useRef<HTMLInputElement>(null)
   const importProjectRef = useRef<HTMLInputElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const photosRef = useRef<(string | null)[]>(EMPTY_SLOTS)
-  const slotTargetRef = useRef(0)
-  const animRafRef = useRef<number | null>(null)
-  const dragStateRef = useRef<{
-    mode: 'photo' | 'text'
-    layerId?: string
-    startX: number
-    startY: number
-    origX: number
-    origY: number
-    snapshot: StudioState
-  } | null>(null)
-
-  const primaryPhoto = photos[0]
-  const primaryFileName = fileNames[0]
-  const slotCount = getCollageSlotCount(studio.collageLayout)
-  const hasAnyAnimation = studio.textLayers.some(l => l.visible && l.animation !== 'none' && l.text.trim())
-
-  useEffect(() => { photosRef.current = photos }, [photos])
+  const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number; snapshot: StudioState } | null>(null)
 
   const showToast = useCallback((msg: string) => {
     setToast(msg)
-    window.setTimeout(() => setToast(prev => (prev === msg ? null : prev)), 2600)
+    window.setTimeout(() => setToast(prev => (prev === msg ? null : prev)), 2800)
   }, [])
 
   const updateStudio = useCallback((updater: (prev: StudioState) => StudioState, recordHistory = true) => {
@@ -125,7 +93,6 @@ function App() {
     })
   }, [studio])
 
-  // Theme & Language sync
   useEffect(() => {
     document.documentElement.dataset.theme = theme
     localStorage.setItem('tasveer-theme', theme)
@@ -136,46 +103,43 @@ function App() {
     localStorage.setItem('tasveer-lang', lang)
   }, [lang])
 
-  // Load saved local projects list
   useEffect(() => {
     listLocalProjects().then(setSavedProjects).catch(() => {})
   }, [])
 
-  // Apply shared design preset from URL hash (strictly non-sensitive visual settings)
   useEffect(() => {
     if (!window.location.hash.includes('preset=')) return
     const decoded = decodeDesignConfig(window.location.hash)
     if (decoded) {
       setStudio(prev => ({ ...prev, ...decoded }))
-      showToast('Applied shared design recipe.')
+      showToast('Applied shared portrait style recipe.')
     }
   }, [showToast])
 
-  // Decode photo slots into HTMLImageElements
   useEffect(() => {
+    if (!photo) { setPhotoEl(null); return }
     let cancelled = false
-    Promise.all(photos.map(src => loadImageElement(src).catch(() => null))).then(els => {
-      if (!cancelled) setPhotoEls(els)
-    })
+    loadImageElement(photo)
+      .then(img => { if (!cancelled) setPhotoEl(img) })
+      .catch(() => { if (!cancelled) showToast('Could not decode this image file.') })
     return () => { cancelled = true }
-  }, [photos])
+  }, [photo, showToast])
 
-  // Revoke blob URLs on unmount
-  useEffect(() => () => {
-    photosRef.current.forEach(src => { if (src && src.startsWith('blob:')) URL.revokeObjectURL(src) })
-    if (animRafRef.current) cancelAnimationFrame(animRafRef.current)
-  }, [])
+  useEffect(() => () => { if (photo && photo.startsWith('blob:')) URL.revokeObjectURL(photo) }, [photo])
 
-  // Render live WYSIWYG canvas preview
+  // Render live text portrait preview
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
-    renderComposition(canvas, studio, photoEls, 920, animProgress)
-  }, [studio, photoEls, animProgress])
+    const id = window.setTimeout(() => {
+      renderTextPortrait(canvas, studio, photoEl, 960, peekOriginal)
+    }, 16)
+    return () => window.clearTimeout(id)
+  }, [studio, photoEl, peekOriginal])
 
-  // Generate local QR code whenever export modal opens
+  // Generate QR recipe when Save tab opens or style changes
   useEffect(() => {
-    if (!exportOpen) return
+    if (tab !== 'export') return
     const url = buildPresetShareUrl(studio)
     setPresetUrl(url)
     let cancelled = false
@@ -183,9 +147,9 @@ function App() {
       .then(dataUrl => { if (!cancelled) setQrDataUrl(dataUrl) })
       .catch(() => { if (!cancelled) setQrDataUrl(null) })
     return () => { cancelled = true }
-  }, [exportOpen, studio])
+  }, [tab, studio])
 
-  // Keyboard shortcuts for undo/redo
+  // Keyboard Undo/Redo shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null
@@ -204,16 +168,7 @@ function App() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [undo, redo])
 
-  const visibleTemplates = TEMPLATES.filter(item => category === 'All' || item.category === category)
-  const selectedText = studio.textLayers.find(l => l.id === selectedTextId) ?? null
-
-  function triggerSlotPicker(slotIdx: number) {
-    slotTargetRef.current = slotIdx
-    setActiveSlot(slotIdx)
-    inputRef.current?.click()
-  }
-
-  function handleFile(file?: File, slotIdx = slotTargetRef.current) {
+  function handleFile(file?: File) {
     if (!file) return
     if (!file.type.startsWith('image/')) {
       showToast('Please choose a valid image file.')
@@ -224,231 +179,131 @@ function App() {
       return
     }
     const url = URL.createObjectURL(file)
-    setPhotos(previous => {
-      const next = [...previous]
-      const old = next[slotIdx]
-      if (old && old.startsWith('blob:')) URL.revokeObjectURL(old)
-      next[slotIdx] = url
-      return next
-    })
-    setFileNames(previous => {
-      const next = [...previous]
-      next[slotIdx] = file.name
-      return next
-    })
-    showToast(`Photo added to slot ${slotIdx + 1} locally.`)
+    setPhoto(prev => { if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev); return url })
+    setFileName(file.name)
+    showToast('Portrait converted to pure text locally.')
   }
 
-  function applyTemplate(name: string) {
-    const tpl = TEMPLATES.find(item => item.name === name)
-    if (!tpl) return
+  function applyPack(packId: string) {
+    const pack = PHRASE_PACKS.find(p => p.id === packId)
+    if (!pack) return
     updateStudio(prev => ({
       ...prev,
-      selectedTemplate: tpl.name,
-      frameStyle: tpl.frameStyle,
-      frameVisible: true,
-      decoration: tpl.decoration ?? 'none',
-      decorationVisible: (tpl.decoration ?? 'none') !== 'none',
-      collageLayout: tpl.collageLayout ?? prev.collageLayout,
-      effect: tpl.effect,
-      effectIntensity: tpl.effectIntensity,
+      phraseInput: pack.label,
+      translations: { ...pack.translations },
     }))
+    setMatchNotice(`Loaded "${pack.label}" across all 19 languages offline.`)
   }
 
-  function resetAdjustments() {
+  function handleAutoTranslate() {
+    const result = autoTranslateOffline(studio.phraseInput)
+    if (result.matched === 'pack') {
+      updateStudio(prev => ({ ...prev, translations: { ...result.translations } }))
+      setMatchNotice('Matched an offline multilingual pack across 19 languages.')
+      showToast('Auto-filled 19 languages offline!')
+    } else if (result.matched === 'glossary') {
+      updateStudio(prev => ({ ...prev, translations: { ...result.translations } }))
+      setMatchNotice('Matched offline word glossary across 19 languages.')
+      showToast('Filled matching glossary words!')
+    } else {
+      updateStudio(prev => ({
+        ...prev,
+        translations: { ...prev.translations, en: studio.phraseInput.trim() },
+      }))
+      setMatchNotice('Custom phrase kept as-is (zero online API). Edit any language box below to add its translation.')
+      showToast('Custom phrase updated — edit any language below.')
+    }
+  }
+
+  function toggleLangCode(code: string) {
+    updateStudio(prev => {
+      const exists = prev.enabledLangs.includes(code)
+      if (exists && prev.enabledLangs.length <= 1) return prev
+      const next = exists ? prev.enabledLangs.filter(c => c !== code) : [...prev.enabledLangs, code]
+      return { ...prev, enabledLangs: next }
+    })
+  }
+
+  function applyPalette(paletteId: string) {
+    const p = PALETTE_PRESETS.find(item => item.id === paletteId)
+    if (!p) return
     updateStudio(prev => ({
       ...prev,
-      brightness: 100,
-      contrast: 100,
-      saturation: 100,
-      warmth: 0,
-      grain: 0,
-      vignette: 0,
-      effect: 'none',
-      effectIntensity: 0,
-      zoom: 100,
-      rotation: 0,
-      flipX: false,
-      flipY: false,
-      panX: 0,
-      panY: 0,
-      fitMode: 'cover',
+      paletteId: p.id,
+      colorMode: p.colorMode,
+      inkHex: p.inkHex,
+      bgHex: p.bgHex,
     }))
   }
 
   function resetAll() {
-    photos.forEach(src => { if (src && src.startsWith('blob:')) URL.revokeObjectURL(src) })
-    setPhotos(EMPTY_SLOTS)
-    setFileNames(EMPTY_NAMES)
-    setSelectedTextId(null)
-    updateStudio(() => DEFAULT_STUDIO_STATE)
-    showToast('Canvas reset.')
+    setPhoto(prev => { if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev); return null })
+    setFileName('')
+    setInspectZoom(1)
+    setMatchNotice('')
+    updateStudio(() => DEFAULT_PORTRAIT_STATE)
+    showToast('Studio reset.')
   }
 
-  function playTextAnimation() {
-    if (animRafRef.current) cancelAnimationFrame(animRafRef.current)
-    setPlayingAnim(true)
-    const start = performance.now()
-    const duration = 1150
-    const step = (now: number) => {
-      const p = Math.min(1, (now - start) / duration)
-      setAnimProgress(p)
-      if (p < 1) {
-        animRafRef.current = requestAnimationFrame(step)
-      } else {
-        setPlayingAnim(false)
-        animRafRef.current = null
-      }
-    }
-    setAnimProgress(0)
-    animRafRef.current = requestAnimationFrame(step)
-  }
-
-  // Text layer actions
-  function addTextPreset(preset: 'title' | 'subtitle' | 'date' | 'signature') {
-    const layer =
-      preset === 'title'
-        ? createTextLayer({ text: 'A quiet moment', fontId: 'editorial', size: 68, italic: true, x: 50, y: 20 })
-        : preset === 'subtitle'
-          ? createTextLayer({ text: 'Made of little things', fontId: 'modern', size: 32, weight: 400, italic: false, letterSpacing: 3, uppercase: true, x: 50, y: 84 })
-          : preset === 'date'
-            ? createTextLayer({ text: new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }), fontId: 'typewriter', size: 28, italic: false, letterSpacing: 2, x: 50, y: 90 })
-            : createTextLayer({ text: '— yours always', fontId: 'script', size: 52, italic: false, x: 50, y: 78 })
-    updateStudio(prev => ({ ...prev, textLayers: [...prev.textLayers, layer] }))
-    setSelectedTextId(layer.id)
-    setTab('text')
-  }
-
-  function patchTextLayer(id: string, patch: Partial<TextLayer>, recordHistory = true) {
-    updateStudio(prev => ({
-      ...prev,
-      textLayers: prev.textLayers.map(l => (l.id === id ? { ...l, ...patch } : l)),
-    }), recordHistory)
-  }
-
-  function duplicateTextLayer(id: string) {
-    const orig = studio.textLayers.find(l => l.id === id)
-    if (!orig) return
-    const copy: TextLayer = {
-      ...orig,
-      id: `txt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-      x: Math.min(95, orig.x + 3),
-      y: Math.min(95, orig.y + 4),
-    }
-    updateStudio(prev => ({ ...prev, textLayers: [...prev.textLayers, copy] }))
-    setSelectedTextId(copy.id)
-  }
-
-  function deleteTextLayer(id: string) {
-    updateStudio(prev => ({ ...prev, textLayers: prev.textLayers.filter(l => l.id !== id) }))
-    setSelectedTextId(prev => (prev === id ? null : prev))
-  }
-
-  function moveTextLayer(id: string, dir: -1 | 1) {
-    updateStudio(prev => {
-      const idx = prev.textLayers.findIndex(l => l.id === id)
-      const nextIdx = idx + dir
-      if (idx < 0 || nextIdx < 0 || nextIdx >= prev.textLayers.length) return prev
-      const arr = [...prev.textLayers]
-      const [item] = arr.splice(idx, 1)
-      arr.splice(nextIdx, 0, item)
-      return { ...prev, textLayers: arr }
-    })
-  }
-
-  // Pointer drag-to-reposition on canvas
   function onCanvasPointerDown(e: React.PointerEvent<HTMLCanvasElement>) {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    const rect = canvas.getBoundingClientRect()
-    const px = ((e.clientX - rect.left) / rect.width) * 100
-    const py = ((e.clientY - rect.top) / rect.height) * 100
-
-    let hitLayer: TextLayer | undefined
-    for (let i = studio.textLayers.length - 1; i >= 0; i--) {
-      const l = studio.textLayers[i]
-      if (!l.visible) continue
-      if (Math.abs(px - l.x) < 26 && Math.abs(py - l.y) < 9) {
-        hitLayer = l
-        break
-      }
-    }
-
-    canvas.setPointerCapture(e.pointerId)
-    if (hitLayer) {
-      setSelectedTextId(hitLayer.id)
-      setTab('text')
-      dragStateRef.current = {
-        mode: 'text',
-        layerId: hitLayer.id,
-        startX: e.clientX,
-        startY: e.clientY,
-        origX: hitLayer.x,
-        origY: hitLayer.y,
-        snapshot: studio,
-      }
-    } else if (primaryPhoto && studio.photoVisible) {
-      dragStateRef.current = {
-        mode: 'photo',
-        startX: e.clientX,
-        startY: e.clientY,
-        origX: studio.panX,
-        origY: studio.panY,
-        snapshot: studio,
-      }
-    }
+    if (inspectZoom > 1) return
+    e.currentTarget.setPointerCapture(e.pointerId)
+    dragRef.current = { startX: e.clientX, startY: e.clientY, origX: studio.panX, origY: studio.panY, snapshot: studio }
   }
 
   function onCanvasPointerMove(e: React.PointerEvent<HTMLCanvasElement>) {
-    const drag = dragStateRef.current
+    const d = dragRef.current
     const canvas = canvasRef.current
-    if (!drag || !canvas) return
+    if (!d || !canvas) return
     const rect = canvas.getBoundingClientRect()
-    const dxPct = ((e.clientX - drag.startX) / rect.width) * 100
-    const dyPct = ((e.clientY - drag.startY) / rect.height) * 100
-
-    if (drag.mode === 'text' && drag.layerId) {
-      const nx = Math.max(4, Math.min(96, drag.origX + dxPct))
-      const ny = Math.max(4, Math.min(96, drag.origY + dyPct))
-      setStudio(prev => ({
-        ...prev,
-        textLayers: prev.textLayers.map(l => (l.id === drag.layerId ? { ...l, x: Math.round(nx * 10) / 10, y: Math.round(ny * 10) / 10 } : l)),
-      }))
-    } else if (drag.mode === 'photo') {
-      const nx = Math.max(-80, Math.min(80, drag.origX + dxPct))
-      const ny = Math.max(-80, Math.min(80, drag.origY + dyPct))
-      setStudio(prev => ({ ...prev, panX: Math.round(nx * 10) / 10, panY: Math.round(ny * 10) / 10 }))
-    }
+    const dx = ((e.clientX - d.startX) / rect.width) * 100
+    const dy = ((e.clientY - d.startY) / rect.height) * 100
+    setStudio(prev => ({
+      ...prev,
+      panX: Math.max(-70, Math.min(70, Math.round((d.origX + dx) * 10) / 10)),
+      panY: Math.max(-70, Math.min(70, Math.round((d.origY + dy) * 10) / 10)),
+    }))
   }
 
   function onCanvasPointerUp() {
-    const drag = dragStateRef.current
-    if (!drag) return
-    setPast(p => [...p.slice(-(MAX_HISTORY - 1)), drag.snapshot])
+    const d = dragRef.current
+    if (!d) return
+    setPast(p => [...p.slice(-(MAX_HISTORY - 1)), d.snapshot])
     setFuture([])
-    dragStateRef.current = null
+    dragRef.current = null
   }
 
-  // Exports
-  async function handleExportDownload() {
+  async function doExport(format: 'image/png' | 'image/jpeg' | 'image/webp') {
     setExporting(true)
     try {
-      const { blob, filename } = await renderToBlob(studio, photos, exportFormat, exportWidth, exportQuality / 100)
+      const { blob, filename } = await renderPortraitToBlob(studio, photo, format, exportWidth, 0.94)
       downloadBlob(blob, filename)
       showToast(`Exported ${filename} (EXIF stripped).`)
     } catch {
-      showToast('Export failed. Try another format or smaller size.')
+      showToast('Export failed — try a slightly smaller width.')
     } finally {
       setExporting(false)
     }
   }
 
-  async function handleExportShare() {
+  async function doExportSvg() {
     setExporting(true)
     try {
-      const { blob, filename } = await renderToBlob(studio, photos, exportFormat, exportWidth, exportQuality / 100)
-      const outcome = await shareOrDownload(blob, filename)
-      showToast(outcome === 'shared' ? 'Opened share sheet.' : `Downloaded ${filename}.`)
+      await exportPortraitSvg(studio, photo, 1200)
+      showToast('Exported scalable vector SVG portrait!')
+    } catch {
+      showToast('SVG export failed.')
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  async function doShare() {
+    setExporting(true)
+    try {
+      const { blob, filename } = await renderPortraitToBlob(studio, photo, 'image/png', exportWidth, 0.94)
+      const out = await shareOrDownload(blob, filename)
+      showToast(out === 'shared' ? 'Opened device share sheet.' : `Downloaded ${filename}.`)
     } catch {
       showToast('Could not share image.')
     } finally {
@@ -456,99 +311,72 @@ function App() {
     }
   }
 
-  async function handleExportHtml() {
+  async function doExportHtml() {
     setExporting(true)
     try {
-      await exportMemoryCardHtml(studio, photos, projectName || 'A TASVEER Moment')
-      showToast('Downloaded offline HTML memory card.')
+      await exportMemoryCardHtml(studio, photo, projectName || 'TASVEER Text Portrait')
+      showToast('Downloaded offline HTML poster!')
     } catch {
-      showToast('Could not create HTML memory card.')
+      showToast('Could not create HTML poster.')
     } finally {
       setExporting(false)
     }
   }
 
-  async function handleCopyPresetUrl() {
-    try {
-      await navigator.clipboard.writeText(presetUrl)
-      showToast('Copied design preset link.')
-    } catch {
-      showToast('Copy failed — select the link manually.')
-    }
-  }
-
-  // Local project persistence (opt-in IndexedDB + JSON)
-  async function photoToDataUrl(): Promise<string | null> {
-    if (!primaryPhoto || !saveWithPhoto) return null
-    const resp = await fetch(primaryPhoto)
-    const blob = await resp.blob()
-    return new Promise((resolve, reject) => {
-      const reader = new FileReader()
-      reader.onload = () => resolve(String(reader.result))
-      reader.onerror = () => reject(new Error('Failed to read photo'))
-      reader.readAsDataURL(blob)
-    })
-  }
-
   async function handleSaveProject() {
     try {
-      const photoDataUrl = await photoToDataUrl()
+      let photoDataUrl: string | null = null
+      if (photo && saveWithPhoto) {
+        const blob = await (await fetch(photo)).blob()
+        photoDataUrl = await new Promise<string>((resolve, reject) => {
+          const r = new FileReader()
+          r.onload = () => resolve(String(r.result))
+          r.onerror = () => reject(new Error('read fail'))
+          r.readAsDataURL(blob)
+        })
+      }
       const record: LocalProjectRecord = {
-        id: `proj_${Date.now().toString(36)}`,
-        name: projectName.trim() || 'Untitled moment',
+        id: `tp_${Date.now().toString(36)}`,
+        name: projectName.trim() || 'My text portrait',
         updatedAt: Date.now(),
         state: studio,
         photoDataUrl,
-        fileName: saveWithPhoto ? primaryFileName : '',
-        version: 1,
+        fileName: saveWithPhoto ? fileName : '',
+        version: 2,
       }
       await saveLocalProject(record)
       setSavedProjects(await listLocalProjects())
       showToast('Saved locally on this device.')
     } catch {
-      showToast('Could not save project locally.')
+      showToast('Could not save locally.')
     }
   }
 
   function handleLoadProject(record: LocalProjectRecord) {
-    setStudio({ ...DEFAULT_STUDIO_STATE, ...record.state })
+    if (!record?.state || !Array.isArray((record.state as StudioState).enabledLangs)) {
+      showToast('Older v1 project format — cannot open as text portrait.')
+      return
+    }
+    setStudio({ ...DEFAULT_PORTRAIT_STATE, ...record.state })
     setProjectName(record.name)
     if (record.photoDataUrl) {
-      setPhotos(prev => {
-        const next = [...prev]
-        if (next[0] && next[0].startsWith('blob:')) URL.revokeObjectURL(next[0])
-        next[0] = record.photoDataUrl ?? null
-        return next
-      })
-      setFileNames(prev => {
-        const next = [...prev]
-        next[0] = record.fileName || 'Saved photo'
-        return next
-      })
+      setPhoto(prev => { if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev); return record.photoDataUrl ?? null })
+      setFileName(record.fileName || 'Saved portrait')
     }
-    setSelectedTextId(record.state.textLayers?.[0]?.id ?? null)
     showToast(`Opened "${record.name}".`)
   }
 
-  async function handleDeleteProject(id: string) {
-    await deleteLocalProject(id)
-    setSavedProjects(await listLocalProjects())
-    showToast('Deleted local project.')
-  }
-
-  function handleImportProjectFile(file?: File) {
+  function handleImportFile(file?: File) {
     if (!file) return
-    const reader = new FileReader()
-    reader.onload = () => {
+    const r = new FileReader()
+    r.onload = () => {
       try {
-        const parsed = JSON.parse(String(reader.result)) as LocalProjectRecord
-        if (!parsed?.state || !Array.isArray(parsed.state.textLayers)) throw new Error('Invalid file')
-        handleLoadProject(parsed)
+        handleLoadProject(JSON.parse(String(r.result)) as LocalProjectRecord)
       } catch {
         showToast('Invalid TASVEER project file.')
       }
     }
-    reader.readAsText(file)
+    r.readAsText(file)
   }
 
   return (
@@ -558,36 +386,16 @@ function App() {
           <span className="brand-mark"><Aperture size={21} strokeWidth={1.8} /></span>
           <span className="brand-name">tasveer<span className="brand-dot">.</span><small>{t(lang, 'brandSub')}</small></span>
         </a>
-        <nav className="main-nav" aria-label="Main navigation">
-          <a className="nav-active" href="#studio">{t(lang, 'navStudio')}</a>
-          <a href="#templates" onClick={() => setTab('templates')}>{t(lang, 'navTemplates')}</a>
-          <a href="#about">{t(lang, 'navPromise')}</a>
-        </nav>
         <div className="top-actions">
           <span className="free-pill"><span /> {t(lang, 'alwaysFree')}</span>
-          <button
-            className="lang-button"
-            onClick={() => setLang(lang === 'en' ? 'hi' : 'en')}
-            aria-label="Switch language between English and Hindi"
-            title="Switch language (EN / हिन्दी)"
-          >
+          <button className="lang-button" onClick={() => setLang(lang === 'en' ? 'hi' : 'en')} aria-label="Switch UI language">
             <Languages size={14} /> {lang === 'en' ? 'हि' : 'EN'}
           </button>
           <button className="icon-button theme-button" onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')} aria-label="Toggle colour theme">
             {theme === 'light' ? <Moon size={17} /> : <Sun size={17} />}
           </button>
-          <button className="mobile-menu icon-button" onClick={() => setMenuOpen(!menuOpen)} aria-label="Toggle menu"><Menu size={19} /></button>
-          <button className="avatar-button" aria-label="About TASVEER">T</button>
         </div>
       </header>
-
-      {menuOpen && (
-        <div className="mobile-nav">
-          <a href="#studio" onClick={() => setMenuOpen(false)}>{t(lang, 'navStudio')}</a>
-          <a href="#templates" onClick={() => { setTab('templates'); setMenuOpen(false) }}>{t(lang, 'navTemplates')}</a>
-          <a href="#about" onClick={() => setMenuOpen(false)}>{t(lang, 'navPromise')}</a>
-        </div>
-      )}
 
       <main>
         <section className="welcome-row" id="studio">
@@ -599,179 +407,262 @@ function App() {
           <div className="welcome-note"><Heart size={15} /> {t(lang, 'heroNote')}</div>
         </section>
 
-        <section className="studio-layout" aria-label="Photo creation studio">
+        <section className="studio-layout" aria-label="Multilingual text portrait studio">
           <div className="editor-panel">
             <div className="panel-heading">
               <div><span className="step-label">{t(lang, 'stepCanvas')}</span><h2>{t(lang, 'canvasTitle')}</h2></div>
               <div className="canvas-actions">
-                {hasAnyAnimation && (
-                  <button className="icon-button small" onClick={playTextAnimation} disabled={playingAnim} aria-label={t(lang, 'playAnim')} title={t(lang, 'playAnim')}>
-                    <Play size={13} />
-                  </button>
-                )}
+                <button
+                  className={`mini-chip ${peekOriginal ? 'chip-active' : ''}`}
+                  onPointerDown={() => setPeekOriginal(true)}
+                  onPointerUp={() => setPeekOriginal(false)}
+                  onPointerLeave={() => setPeekOriginal(false)}
+                  onPointerCancel={() => setPeekOriginal(false)}
+                  title={t(lang, 'peekPhoto')}
+                >
+                  <Eye size={13} /> Peek
+                </button>
                 <button className="icon-button small" onClick={undo} disabled={!past.length} aria-label="Undo" title="Undo (Ctrl+Z)"><Undo2 size={14} /></button>
                 <button className="icon-button small" onClick={redo} disabled={!future.length} aria-label="Redo" title="Redo (Ctrl+Shift+Z)"><Redo2 size={14} /></button>
-                <button className="subtle-button" onClick={resetAll} disabled={!photos.some(Boolean) && studio.textLayers.length === 0 && !past.length}><RotateCw size={14} /> {t(lang, 'reset')}</button>
+                <button className="subtle-button" onClick={resetAll}><RotateCw size={14} /> {t(lang, 'reset')}</button>
               </div>
             </div>
 
             <div
-              className={`canvas-stage ${dragOver ? 'stage-dragover' : ''}`}
+              className={`canvas-stage portrait-stage ${dragOver ? 'stage-dragover' : ''} ${inspectZoom > 1 ? 'stage-zoomed' : ''}`}
               onDragOver={e => { e.preventDefault(); setDragOver(true) }}
               onDragLeave={() => setDragOver(false)}
-              onDrop={e => { e.preventDefault(); setDragOver(false); handleFile(e.dataTransfer.files?.[0], activeSlot) }}
+              onDrop={e => { e.preventDefault(); setDragOver(false); handleFile(e.dataTransfer.files?.[0]) }}
             >
               <canvas
                 ref={canvasRef}
                 className="live-canvas"
-                aria-label="TASVEER composition preview. Drag text layers or your photo to reposition."
+                style={{ transform: inspectZoom > 1 ? `scale(${inspectZoom})` : undefined, transformOrigin: 'center center' }}
+                aria-label="Multilingual text portrait preview built completely out of words"
                 onPointerDown={onCanvasPointerDown}
                 onPointerMove={onCanvasPointerMove}
                 onPointerUp={onCanvasPointerUp}
                 onPointerCancel={onCanvasPointerUp}
               />
-              <div className="canvas-hint">
-                <Sparkles size={13} />
-                {primaryPhoto ? t(lang, 'canvasHintPhoto') : t(lang, 'canvasHintEmpty')}
-              </div>
+            </div>
+
+            <div className="inspect-bar">
+              <span className="inspect-label"><ZoomIn size={13} /> Inspect words:</span>
+              {([1, 2, 3] as const).map(z => (
+                <button key={z} className={`mini-chip ${inspectZoom === z ? 'chip-active' : ''}`} onClick={() => setInspectZoom(z)}>
+                  {z}×
+                </button>
+              ))}
+              <span className="inspect-count">{studio.enabledLangs.length} languages · {studio.underlayOpacity === 0 ? '100% pure text' : `${studio.underlayOpacity}% guide`}</span>
             </div>
 
             <div className="canvas-footer">
               <div className="file-status">
                 <span className="status-icon"><LockKeyhole size={14} /></span>
                 <span>
-                  <b>{primaryPhoto ? primaryFileName : t(lang, 'privacyTitle')}</b>
-                  <small>{primaryPhoto ? t(lang, 'loadedLocally') : t(lang, 'privacySub')}</small>
+                  <b>{photo ? fileName : t(lang, 'privacyTitle')}</b>
+                  <small>{photo ? t(lang, 'loadedLocally') : t(lang, 'privacySub')}</small>
                 </span>
               </div>
-              <button className="primary-button" onClick={() => triggerSlotPicker(0)}>
-                <ImagePlus size={16} />{primaryPhoto ? t(lang, 'changePhoto') : t(lang, 'addPhoto')}<ArrowRight size={15} />
+              <button className="primary-button" onClick={() => inputRef.current?.click()}>
+                <ImagePlus size={16} />{photo ? t(lang, 'changeBtn') : t(lang, 'uploadBtn')}<ArrowRight size={15} />
               </button>
-              <input ref={inputRef} className="visually-hidden" type="file" accept="image/*" onChange={e => { handleFile(e.target.files?.[0], slotTargetRef.current); e.target.value = '' }} />
+              <input ref={inputRef} className="visually-hidden" type="file" accept="image/*" onChange={e => { handleFile(e.target.files?.[0]); e.target.value = '' }} />
             </div>
           </div>
 
           <aside className="tools-panel">
             <div className="tools-title">
               <div><span className="step-label">{t(lang, 'stepTools')}</span><h2>{t(lang, 'toolsTitle')}</h2></div>
-              <button className="icon-button small" aria-label="Rotate photo" title="Rotate photo 90 degrees" onClick={() => updateStudio(prev => ({ ...prev, rotation: (prev.rotation + 90) % 360 }))} disabled={!primaryPhoto}>
-                <RotateCw size={16} />
-              </button>
+              <span className="count-tag">{studio.enabledLangs.length} langs</span>
             </div>
 
-            <div className="tool-tabs" role="tablist" aria-label="Creative tools">
-              <button className={tab === 'templates' ? 'selected' : ''} onClick={() => setTab('templates')} role="tab" aria-selected={tab === 'templates'}><Frame size={15} />{t(lang, 'tabLooks')}</button>
-              <button className={tab === 'adjust' ? 'selected' : ''} onClick={() => setTab('adjust')} role="tab" aria-selected={tab === 'adjust'}><SlidersHorizontal size={15} />{t(lang, 'tabAdjust')}</button>
-              <button className={tab === 'text' ? 'selected' : ''} onClick={() => setTab('text')} role="tab" aria-selected={tab === 'text'}><Type size={15} />{t(lang, 'tabText')}</button>
-              <button className={tab === 'layers' ? 'selected' : ''} onClick={() => setTab('layers')} role="tab" aria-selected={tab === 'layers'}><Layers3 size={15} />{t(lang, 'tabLayers')}</button>
+            <div className="tool-tabs" role="tablist" aria-label="Text portrait tools">
+              <button className={tab === 'words' ? 'selected' : ''} onClick={() => setTab('words')} role="tab" aria-selected={tab === 'words'}><Languages size={14} />{t(lang, 'tabWords')}</button>
+              <button className={tab === 'style' ? 'selected' : ''} onClick={() => setTab('style')} role="tab" aria-selected={tab === 'style'}><Sparkles size={14} />{t(lang, 'tabStyle')}</button>
+              <button className={tab === 'photo' ? 'selected' : ''} onClick={() => setTab('photo')} role="tab" aria-selected={tab === 'photo'}><SlidersHorizontal size={14} />{t(lang, 'tabPhoto')}</button>
+              <button className={tab === 'export' ? 'selected' : ''} onClick={() => setTab('export')} role="tab" aria-selected={tab === 'export'}><Download size={14} />{t(lang, 'tabExport')}</button>
             </div>
 
-            {/* LOOKS, FRAMES, COLLAGE & DECORATIONS TAB */}
-            {tab === 'templates' && (
-              <div className="tool-content scroll-pane" id="templates">
-                <div className="section-line"><span>{t(lang, 'chooseFeeling')}</span><button className="text-link" onClick={() => setCategory('All')}>{t(lang, 'showAll')} <ArrowRight size={12} /></button></div>
-                <div className="category-row">
-                  {CATEGORIES.map(c => (
-                    <button key={c} className={category === c ? 'category-active' : ''} onClick={() => setCategory(c)}>{c}</button>
-                  ))}
+            {/* WORDS & MULTILINGUAL TAB */}
+            {tab === 'words' && (
+              <div className="tool-content control-content scroll-pane">
+                <div className="section-line"><span>{t(lang, 'yourPhrase')}</span></div>
+                <div className="phrase-bar">
+                  <input
+                    type="text"
+                    value={studio.phraseInput}
+                    onChange={e => setStudio(prev => ({ ...prev, phraseInput: e.target.value }))}
+                    placeholder="Type e.g. I love you, Forever, Birthday…"
+                  />
+                  <button className="primary-button compact-btn" onClick={handleAutoTranslate}>
+                    <Wand2 size={13} /> {t(lang, 'autofill')}
+                  </button>
                 </div>
-                <div className="template-grid">
-                  {visibleTemplates.map(tpl => (
-                    <button key={tpl.name} className={`template-card ${studio.selectedTemplate === tpl.name ? 'template-selected' : ''}`} onClick={() => applyTemplate(tpl.name)}>
-                      <span className={`template-thumb thumb-${tpl.tone}`}>
-                        <span className="thumb-inner"><i /><b>{tpl.thumbLabel}</b><small>{tpl.note}</small></span>
-                        {studio.selectedTemplate === tpl.name && <i className="chosen-check"><Check size={12} /></i>}
-                      </span>
-                      <span className="template-name">{tpl.name}</span>
-                      <span className="template-type">{tpl.category}</span>
+                <p className="feature-footnote">{matchNotice || t(lang, 'offlineNote')}</p>
+
+                <div className="section-line"><span>{t(lang, 'quickPacks')}</span></div>
+                <div className="chip-grid">
+                  {PHRASE_PACKS.map(pack => (
+                    <button
+                      key={pack.id}
+                      className={`mini-chip ${studio.phraseInput.toLowerCase() === pack.label.toLowerCase() ? 'chip-active' : ''}`}
+                      onClick={() => applyPack(pack.id)}
+                    >
+                      {pack.label}
                     </button>
                   ))}
                 </div>
 
-                <div className="section-line" style={{ marginTop: 16 }}><span>{t(lang, 'frameStyle')}</span></div>
+                <div className="section-line"><span>{t(lang, 'activeLanguages')}</span><span className="count-tag">{studio.enabledLangs.length}/{MULTILINGUAL_SCRIPTS.length}</span></div>
                 <div className="chip-grid">
-                  {FRAME_OPTIONS.map(f => (
-                    <button
-                      key={f.id}
-                      className={`mini-chip ${studio.frameStyle === f.id ? 'chip-active' : ''}`}
-                      onClick={() => updateStudio(prev => ({ ...prev, frameStyle: f.id, frameVisible: f.id !== 'none' }))}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="section-line" style={{ marginTop: 16 }}><span>{t(lang, 'layoutLabel')}</span></div>
-                <div className="chip-grid">
-                  {COLLAGE_OPTIONS.map(opt => (
-                    <button
-                      key={opt.id}
-                      className={`mini-chip ${studio.collageLayout === opt.id ? 'chip-active' : ''}`}
-                      onClick={() => updateStudio(prev => ({ ...prev, collageLayout: opt.id }))}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-                {slotCount > 1 && (
-                  <div className="chip-grid">
-                    {Array.from({ length: slotCount }, (_, idx) => (
-                      <button key={idx} className={`mini-chip ${photos[idx] ? 'chip-accent' : ''}`} onClick={() => triggerSlotPicker(idx)}>
-                        <ImagePlus size={11} /> {t(lang, 'slotLabel')} {idx + 1}{photos[idx] ? ' ✓' : ''}
+                  {MULTILINGUAL_SCRIPTS.map(m => {
+                    const active = studio.enabledLangs.includes(m.code)
+                    return (
+                      <button
+                        key={m.code}
+                        className={`mini-chip ${active ? 'chip-active' : ''}`}
+                        onClick={() => toggleLangCode(m.code)}
+                        title={`${m.label} (${m.native})`}
+                      >
+                        {active && <Check size={11} />} {m.native}
                       </button>
-                    ))}
-                  </div>
-                )}
-
-                <div className="section-line" style={{ marginTop: 16 }}><span>{t(lang, 'decorationLabel')}</span></div>
-                <div className="chip-grid">
-                  {DECORATION_OPTIONS.map(d => (
-                    <button
-                      key={d.id}
-                      className={`mini-chip ${studio.decoration === d.id ? 'chip-active' : ''}`}
-                      onClick={() => updateStudio(prev => ({ ...prev, decoration: d.id, decorationVisible: d.id !== 'none' }))}
-                    >
-                      {d.label}
-                    </button>
-                  ))}
+                    )
+                  })}
                 </div>
+
+                <div className="lang-editor-list">
+                  {studio.enabledLangs.map(code => {
+                    const meta = MULTILINGUAL_SCRIPTS.find(m => m.code === code)
+                    if (!meta) return null
+                    return (
+                      <label key={code} className="lang-input-row">
+                        <span>{meta.label} <small>({meta.native})</small></span>
+                        <input
+                          type="text"
+                          dir={meta.dir}
+                          style={{ fontFamily: meta.fontFamily }}
+                          value={studio.translations[code] ?? ''}
+                          placeholder={`Enter ${meta.label} text…`}
+                          onChange={e => updateStudio(prev => ({ ...prev, translations: { ...prev.translations, [code]: e.target.value } }), false)}
+                        />
+                      </label>
+                    )
+                  })}
+                </div>
+
+                <label className="field-label">{t(lang, 'customExtra')}
+                  <textarea
+                    rows={2}
+                    value={studio.customLines}
+                    placeholder="Add names, dates, or lines in any language (one per line)…"
+                    onChange={e => updateStudio(prev => ({ ...prev, customLines: e.target.value }), false)}
+                  />
+                </label>
               </div>
             )}
 
-            {/* ADJUST & EFFECTS TAB */}
-            {tab === 'adjust' && (
+            {/* STYLE & RECONSTRUCTION MODE TAB */}
+            {tab === 'style' && (
               <div className="tool-content control-content scroll-pane">
-                <div className="section-line"><span>{t(lang, 'artisticEffect')}</span><button className="text-link" onClick={resetAdjustments}>{t(lang, 'resetAll')}</button></div>
-                <div className="chip-grid">
-                  {EFFECT_OPTIONS.map(ef => (
+                <div className="section-line"><span>{t(lang, 'portraitMode')}</span></div>
+                <div className="mode-grid">
+                  {MODE_OPTIONS.map(m => (
                     <button
-                      key={ef.id}
-                      className={`mini-chip ${studio.effect === ef.id ? 'chip-active' : ''}`}
-                      onClick={() => updateStudio(prev => ({ ...prev, effect: ef.id, effectIntensity: ef.id === 'none' ? 0 : Math.max(prev.effectIntensity, 55) }))}
+                      key={m.id}
+                      className={`mode-card ${studio.mode === m.id ? 'mode-active' : ''}`}
+                      onClick={() => updateStudio(prev => ({ ...prev, mode: m.id }))}
                     >
-                      {ef.label}
+                      <b>{m.label}</b>
+                      <small>{m.desc}</small>
                     </button>
                   ))}
                 </div>
-                {studio.effect !== 'none' && (
-                  <label className="range-control"><span>Effect intensity<small>{studio.effectIntensity}%</small></span><input type="range" min="0" max="100" value={studio.effectIntensity} onChange={e => updateStudio(prev => ({ ...prev, effectIntensity: Number(e.target.value) }), false)} /></label>
-                )}
 
-                <label className="range-control"><span>Brightness<small>{studio.brightness}%</small></span><input type="range" min="50" max="150" value={studio.brightness} onChange={e => updateStudio(prev => ({ ...prev, brightness: Number(e.target.value) }), false)} /></label>
-                <label className="range-control"><span>Contrast<small>{studio.contrast}%</small></span><input type="range" min="50" max="150" value={studio.contrast} onChange={e => updateStudio(prev => ({ ...prev, contrast: Number(e.target.value) }), false)} /></label>
-                <label className="range-control"><span>Saturation<small>{studio.saturation}%</small></span><input type="range" min="0" max="200" value={studio.saturation} onChange={e => updateStudio(prev => ({ ...prev, saturation: Number(e.target.value) }), false)} /></label>
-                <label className="range-control"><span>Warmth<small>{studio.warmth > 0 ? '+' : ''}{studio.warmth}</small></span><input type="range" min="-50" max="50" value={studio.warmth} onChange={e => updateStudio(prev => ({ ...prev, warmth: Number(e.target.value) }), false)} /></label>
-                <label className="range-control"><span>Film grain<small>{studio.grain}%</small></span><input type="range" min="0" max="100" value={studio.grain} onChange={e => updateStudio(prev => ({ ...prev, grain: Number(e.target.value) }), false)} /></label>
-                <label className="range-control"><span>Vignette<small>{studio.vignette}%</small></span><input type="range" min="0" max="100" value={studio.vignette} onChange={e => updateStudio(prev => ({ ...prev, vignette: Number(e.target.value) }), false)} /></label>
-
-                <div className="section-line"><span>{t(lang, 'transformCrop')}</span></div>
-                <label className="range-control"><span>Zoom<small>{studio.zoom}%</small></span><input type="range" min="100" max="220" value={studio.zoom} onChange={e => updateStudio(prev => ({ ...prev, zoom: Number(e.target.value) }), false)} disabled={!primaryPhoto} /></label>
-                <div className="transform-row">
-                  <button className="mini-chip" onClick={() => updateStudio(prev => ({ ...prev, rotation: (prev.rotation + 90) % 360 }))} disabled={!primaryPhoto}><RotateCw size={12} /> 90°</button>
-                  <button className={`mini-chip ${studio.flipX ? 'chip-active' : ''}`} onClick={() => updateStudio(prev => ({ ...prev, flipX: !prev.flipX }))} disabled={!primaryPhoto}><FlipHorizontal size={12} /> Flip H</button>
-                  <button className={`mini-chip ${studio.flipY ? 'chip-active' : ''}`} onClick={() => updateStudio(prev => ({ ...prev, flipY: !prev.flipY }))} disabled={!primaryPhoto}><FlipVertical size={12} /> Flip V</button>
-                  <button className="mini-chip" onClick={() => updateStudio(prev => ({ ...prev, fitMode: prev.fitMode === 'cover' ? 'contain' : 'cover', panX: 0, panY: 0 }))} disabled={!primaryPhoto}>{studio.fitMode === 'cover' ? 'Fill' : 'Fit'}</button>
+                <div className="section-line"><span>{t(lang, 'colorPalette')}</span></div>
+                <div className="chip-grid">
+                  {PALETTE_PRESETS.map(p => (
+                    <button key={p.id} className={`mini-chip ${studio.paletteId === p.id ? 'chip-active' : ''}`} onClick={() => applyPalette(p.id)}>
+                      <span className="dot-swatch" style={{ background: p.colorMode === 'photo' ? 'linear-gradient(135deg,#e07a5f,#81b29a,#f2cc8f)' : p.inkHex }} />
+                      {p.label}
+                    </button>
+                  ))}
                 </div>
+
+                <div className="color-pick-row">
+                  <label className="field-label">Ink mode
+                    <select value={studio.colorMode} onChange={e => updateStudio(prev => ({ ...prev, colorMode: e.target.value as 'photo' | 'mono', paletteId: 'custom' }))}>
+                      <option value="photo">Original photo colors</option>
+                      <option value="mono">Single luxury ink</option>
+                    </select>
+                  </label>
+                  {studio.colorMode === 'mono' && (
+                    <label className="field-label">Ink colour
+                      <input type="color" className="color-picker full-picker" value={studio.inkHex} onChange={e => updateStudio(prev => ({ ...prev, inkHex: e.target.value, paletteId: 'custom' }), false)} />
+                    </label>
+                  )}
+                </div>
+
+                <div className="section-line"><span>{t(lang, 'backgroundColor')}</span></div>
+                <div className="color-row">
+                  {BG_SWATCHES.map(hex => (
+                    <button key={hex} className={`swatch ${studio.bgHex.toLowerCase() === hex ? 'swatch-active' : ''}`} style={{ background: hex }} onClick={() => updateStudio(prev => ({ ...prev, bgHex: hex, paletteId: 'custom' }))} aria-label={`Background ${hex}`} />
+                  ))}
+                  <input type="color" className="color-picker" value={studio.bgHex} onChange={e => updateStudio(prev => ({ ...prev, bgHex: e.target.value, paletteId: 'custom' }), false)} aria-label="Custom background colour" />
+                </div>
+
+                <div className="section-line"><span>{t(lang, 'mixMode')}</span></div>
+                <div className="chip-grid">
+                  {([['sequence', 'Order'], ['mixed', 'Shuffled'], ['bands', 'Language bands']] as [MixMode, string][]).map(([id, label]) => (
+                    <button key={id} className={`mini-chip ${studio.mixMode === id ? 'chip-active' : ''}`} onClick={() => updateStudio(prev => ({ ...prev, mixMode: id }))}>{label}</button>
+                  ))}
+                </div>
+
+                <label className="range-control"><span>{t(lang, 'wordSize')}<small>{studio.fontSize}px</small></span><input type="range" min="7" max="24" value={studio.fontSize} onChange={e => updateStudio(prev => ({ ...prev, fontSize: Number(e.target.value) }), false)} /></label>
+                <label className="range-control"><span>{t(lang, 'lineDensity')}<small>{studio.lineDensity}%</small></span><input type="range" min="85" max="150" value={studio.lineDensity} onChange={e => updateStudio(prev => ({ ...prev, lineDensity: Number(e.target.value) }), false)} /></label>
+                <label className="range-control"><span>{t(lang, 'edgeBoost')}<small>{studio.edgeBoost}%</small></span><input type="range" min="0" max="100" value={studio.edgeBoost} onChange={e => updateStudio(prev => ({ ...prev, edgeBoost: Number(e.target.value) }), false)} /></label>
+                <label className="range-control"><span>{t(lang, 'flowAngle')}<small>{studio.flowAngle}°</small></span><input type="range" min="-20" max="20" value={studio.flowAngle} onChange={e => updateStudio(prev => ({ ...prev, flowAngle: Number(e.target.value) }), false)} /></label>
+
+                <label className="checkbox-row">
+                  <input type="checkbox" checked={studio.boldWeight} onChange={e => updateStudio(prev => ({ ...prev, boldWeight: e.target.checked }))} />
+                  <span>{t(lang, 'boldText')}</span>
+                </label>
+                <label className="checkbox-row">
+                  <input type="checkbox" checked={studio.showCaption} onChange={e => updateStudio(prev => ({ ...prev, showCaption: e.target.checked }))} />
+                  <span>{t(lang, 'showCaption')}</span>
+                </label>
+                {studio.showCaption && (
+                  <input type="text" className="plain-input" value={studio.captionText} onChange={e => updateStudio(prev => ({ ...prev, captionText: e.target.value }), false)} placeholder="Gallery title below portrait…" />
+                )}
+              </div>
+            )}
+
+            {/* PHOTO & CROP TAB */}
+            {tab === 'photo' && (
+              <div className="tool-content control-content scroll-pane">
+                <div className="section-line"><span>{t(lang, 'demoTitle')}</span></div>
+                <div className="chip-grid">
+                  {([['portrait', 'Studio Portrait'], ['couple', 'Couple Silhouette']] as [DemoPortrait, string][]).map(([id, label]) => (
+                    <button key={id} className={`mini-chip ${!photo && studio.demoPortrait === id ? 'chip-active' : ''}`} onClick={() => { setPhoto(prev => { if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev); return null }); setFileName(''); updateStudio(prev => ({ ...prev, demoPortrait: id })) }}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="section-line"><span>{t(lang, 'photoAdjust')}</span></div>
+                <label className="range-control"><span>{t(lang, 'brightness')}<small>{studio.brightness}%</small></span><input type="range" min="50" max="160" value={studio.brightness} onChange={e => updateStudio(prev => ({ ...prev, brightness: Number(e.target.value) }), false)} /></label>
+                <label className="range-control"><span>{t(lang, 'contrast')}<small>{studio.contrast}%</small></span><input type="range" min="50" max="200" value={studio.contrast} onChange={e => updateStudio(prev => ({ ...prev, contrast: Number(e.target.value) }), false)} /></label>
+                <label className="range-control"><span>{t(lang, 'gamma')}<small>{(studio.gamma / 100).toFixed(2)}</small></span><input type="range" min="50" max="180" value={studio.gamma} onChange={e => updateStudio(prev => ({ ...prev, gamma: Number(e.target.value) }), false)} /></label>
+                <label className="range-control"><span>{t(lang, 'zoom')}<small>{studio.zoom}%</small></span><input type="range" min="100" max="260" value={studio.zoom} onChange={e => updateStudio(prev => ({ ...prev, zoom: Number(e.target.value) }), false)} /></label>
+
+                <div className="transform-row">
+                  <button className="mini-chip" onClick={() => updateStudio(prev => ({ ...prev, rotation: (prev.rotation + 90) % 360 }))}><RotateCw size={12} /> 90°</button>
+                  <button className={`mini-chip ${studio.flipX ? 'chip-active' : ''}`} onClick={() => updateStudio(prev => ({ ...prev, flipX: !prev.flipX }))}><FlipHorizontal size={12} /> Flip H</button>
+                  <button className={`mini-chip ${studio.invertTones ? 'chip-active' : ''}`} onClick={() => updateStudio(prev => ({ ...prev, invertTones: !prev.invertTones }))}>{t(lang, 'invertTones')}</button>
+                </div>
+
+                <label className="range-control"><span>{t(lang, 'underlayLabel')}<small>{studio.underlayOpacity}%</small></span><input type="range" min="0" max="25" value={studio.underlayOpacity} onChange={e => updateStudio(prev => ({ ...prev, underlayOpacity: Number(e.target.value) }), false)} /></label>
+
                 <label className="field-label">{t(lang, 'canvasRatio')}
                   <select value={studio.ratio} onChange={e => updateStudio(prev => ({ ...prev, ratio: e.target.value }))}>
                     {RATIOS.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
@@ -779,143 +670,47 @@ function App() {
                 </label>
                 {studio.ratio === 'custom' && (
                   <div className="custom-ratio-row">
-                    <label className="field-label">{t(lang, 'customWidth')}
-                      <input type="number" min={1} max={30} value={studio.customRatioW} onChange={e => updateStudio(prev => ({ ...prev, customRatioW: Math.max(1, Math.min(30, Number(e.target.value) || 1)) }), false)} />
-                    </label>
-                    <label className="field-label">{t(lang, 'customHeight')}
-                      <input type="number" min={1} max={30} value={studio.customRatioH} onChange={e => updateStudio(prev => ({ ...prev, customRatioH: Math.max(1, Math.min(30, Number(e.target.value) || 1)) }), false)} />
-                    </label>
+                    <label className="field-label">Width ratio<input type="number" min={1} max={30} value={studio.customRatioW} onChange={e => updateStudio(prev => ({ ...prev, customRatioW: Math.max(1, Math.min(30, Number(e.target.value) || 1)) }), false)} /></label>
+                    <label className="field-label">Height ratio<input type="number" min={1} max={30} value={studio.customRatioH} onChange={e => updateStudio(prev => ({ ...prev, customRatioH: Math.max(1, Math.min(30, Number(e.target.value) || 1)) }), false)} /></label>
                   </div>
                 )}
               </div>
             )}
 
-            {/* TYPOGRAPHY STUDIO TAB */}
-            {tab === 'text' && (
+            {/* SAVE & EXPORT TAB */}
+            {tab === 'export' && (
               <div className="tool-content control-content scroll-pane">
-                <div className="section-line"><span>{t(lang, 'typographyStudio')}</span><span className="count-tag">{studio.textLayers.length} layer{studio.textLayers.length === 1 ? '' : 's'}</span></div>
-                <div className="preset-row">
-                  <button className="mini-chip chip-accent" onClick={() => addTextPreset('title')}><Plus size={12} /> Title</button>
-                  <button className="mini-chip" onClick={() => addTextPreset('subtitle')}><Plus size={12} /> Subtitle</button>
-                  <button className="mini-chip" onClick={() => addTextPreset('date')}><Plus size={12} /> Date</button>
-                  <button className="mini-chip" onClick={() => addTextPreset('signature')}><Plus size={12} /> Sign</button>
+                <label className="field-label">{t(lang, 'resolution')}
+                  <select value={exportWidth} onChange={e => setExportWidth(Number(e.target.value))}>
+                    <option value={1400}>Standard · 1400px wide</option>
+                    <option value={2200}>High Print · 2200px wide</option>
+                    <option value={3200}>Poster · 3200px wide</option>
+                  </select>
+                </label>
+
+                <div className="modal-actions">
+                  <button className="primary-button full-btn" onClick={() => doExport('image/png')} disabled={exporting}><Download size={15} /> {t(lang, 'downloadPng')}</button>
+                  <button className="secondary-button full-btn" onClick={doExportSvg} disabled={exporting}><FileCode2 size={15} /> {t(lang, 'downloadSvg')}</button>
+                  <div className="split-btn-row">
+                    <button className="secondary-button full-btn" onClick={() => doExport('image/jpeg')} disabled={exporting}>{t(lang, 'downloadJpg')}</button>
+                    {webpOk && <button className="secondary-button full-btn" onClick={() => doExport('image/webp')} disabled={exporting}>WebP</button>}
+                  </div>
+                  <button className="secondary-button full-btn" onClick={doShare} disabled={exporting}><Share2 size={15} /> {t(lang, 'shareBtn')}</button>
+                  <button className="secondary-button full-btn" onClick={doExportHtml} disabled={exporting}><FileCode2 size={15} /> {t(lang, 'htmlCard')}</button>
                 </div>
 
-                {studio.textLayers.length > 0 && (
-                  <div className="layer-pill-bar">
-                    {studio.textLayers.map((l, idx) => (
-                      <button
-                        key={l.id}
-                        className={`layer-pill ${selectedText?.id === l.id ? 'layer-pill-active' : ''}`}
-                        onClick={() => setSelectedTextId(l.id)}
-                      >
-                        {l.text.trim().slice(0, 14) || `Text ${idx + 1}`}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {selectedText ? (
-                  <div className="text-inspector">
-                    <div className="text-toolbar">
-                      <button className="mini-chip" onClick={() => duplicateTextLayer(selectedText.id)} title="Duplicate text"><Copy size={12} /> Duplicate</button>
-                      <button className="mini-chip danger-chip" onClick={() => deleteTextLayer(selectedText.id)} title="Delete text"><Trash2 size={12} /> Delete</button>
-                    </div>
-                    <label className="field-label">{t(lang, 'yourMessage')}
-                      <textarea rows={2} value={selectedText.text} placeholder="Write something meaningful…" onChange={e => patchTextLayer(selectedText.id, { text: e.target.value }, false)} />
-                    </label>
-                    <label className="field-label">{t(lang, 'typeface')}
-                      <select value={selectedText.fontId} onChange={e => patchTextLayer(selectedText.id, { fontId: e.target.value })}>
-                        {FONT_OPTIONS.map(f => <option key={f.id} value={f.id}>{f.label}</option>)}
-                      </select>
-                    </label>
-
-                    <div className="transform-row">
-                      <button className={`mini-chip ${selectedText.weight === 700 ? 'chip-active' : ''}`} onClick={() => patchTextLayer(selectedText.id, { weight: selectedText.weight === 700 ? 400 : 700 })}><b>B</b></button>
-                      <button className={`mini-chip ${selectedText.italic ? 'chip-active' : ''}`} onClick={() => patchTextLayer(selectedText.id, { italic: !selectedText.italic })}><i>I</i></button>
-                      <button className={`mini-chip ${selectedText.uppercase ? 'chip-active' : ''}`} onClick={() => patchTextLayer(selectedText.id, { uppercase: !selectedText.uppercase })}>AA</button>
-                      <button className={`mini-chip ${selectedText.align === 'left' ? 'chip-active' : ''}`} onClick={() => patchTextLayer(selectedText.id, { align: 'left' })} aria-label="Align left"><AlignLeft size={12} /></button>
-                      <button className={`mini-chip ${selectedText.align === 'center' ? 'chip-active' : ''}`} onClick={() => patchTextLayer(selectedText.id, { align: 'center' })} aria-label="Align center"><AlignCenter size={12} /></button>
-                      <button className={`mini-chip ${selectedText.align === 'right' ? 'chip-active' : ''}`} onClick={() => patchTextLayer(selectedText.id, { align: 'right' })} aria-label="Align right"><AlignRight size={12} /></button>
-                    </div>
-
-                    <div className="color-row">
-                      {COLOR_PRESETS.map(c => (
-                        <button key={c} className={`swatch ${selectedText.color.toLowerCase() === c ? 'swatch-active' : ''}`} style={{ background: c }} onClick={() => patchTextLayer(selectedText.id, { color: c })} aria-label={`Color ${c}`} />
-                      ))}
-                      <input type="color" className="color-picker" value={selectedText.color} onChange={e => patchTextLayer(selectedText.id, { color: e.target.value }, false)} aria-label="Custom text color" />
-                    </div>
-
-                    <label className="range-control"><span>Size<small>{selectedText.size}px</small></span><input type="range" min="16" max="140" value={selectedText.size} onChange={e => patchTextLayer(selectedText.id, { size: Number(e.target.value) }, false)} /></label>
-                    <label className="range-control"><span>Letter spacing<small>{selectedText.letterSpacing}px</small></span><input type="range" min="-2" max="18" step="0.5" value={selectedText.letterSpacing} onChange={e => patchTextLayer(selectedText.id, { letterSpacing: Number(e.target.value) }, false)} /></label>
-                    <label className="range-control"><span>Opacity<small>{selectedText.opacity}%</small></span><input type="range" min="10" max="100" value={selectedText.opacity} onChange={e => patchTextLayer(selectedText.id, { opacity: Number(e.target.value) }, false)} /></label>
-                    <label className="range-control"><span>Rotation<small>{selectedText.rotation}°</small></span><input type="range" min="-180" max="180" value={selectedText.rotation} onChange={e => patchTextLayer(selectedText.id, { rotation: Number(e.target.value) }, false)} /></label>
-                    <label className="range-control"><span>Curve arc<small>{selectedText.curve === 0 ? 'Straight' : selectedText.curve}</small></span><input type="range" min="-100" max="100" value={selectedText.curve} onChange={e => patchTextLayer(selectedText.id, { curve: Number(e.target.value) }, false)} /></label>
-
-                    <label className="field-label">{t(lang, 'animation')}
-                      <select value={selectedText.animation} onChange={e => patchTextLayer(selectedText.id, { animation: e.target.value as TextAnimation })}>
-                        {ANIMATION_OPTIONS.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}
-                      </select>
-                    </label>
-
-                    <div className="toggle-row">
-                      <button className={`mini-chip ${selectedText.shadow ? 'chip-active' : ''}`} onClick={() => patchTextLayer(selectedText.id, { shadow: !selectedText.shadow })}>Shadow</button>
-                      <button className={`mini-chip ${selectedText.outline ? 'chip-active' : ''}`} onClick={() => patchTextLayer(selectedText.id, { outline: !selectedText.outline })}>Outline</button>
-                      {selectedText.outline && <input type="color" className="color-picker small-picker" value={selectedText.outlineColor} onChange={e => patchTextLayer(selectedText.id, { outlineColor: e.target.value }, false)} aria-label="Outline color" />}
-                      <button className={`mini-chip ${selectedText.bgEnabled && Math.abs(selectedText.curve) <= 3 ? 'chip-active' : ''}`} disabled={Math.abs(selectedText.curve) > 3} title={Math.abs(selectedText.curve) > 3 ? 'Strip is available for straight text' : 'Add background strip behind text'} onClick={() => patchTextLayer(selectedText.id, { bgEnabled: !selectedText.bgEnabled })}>Strip</button>
-                      {selectedText.bgEnabled && Math.abs(selectedText.curve) <= 3 && <input type="color" className="color-picker small-picker" value={selectedText.bgColor} onChange={e => patchTextLayer(selectedText.id, { bgColor: e.target.value }, false)} aria-label="Strip background color" />}
-                    </div>
-                  </div>
-                ) : (
-                  <p className="feature-footnote">{t(lang, 'textEmptyHint')}</p>
-                )}
-              </div>
-            )}
-
-            {/* LAYERS & LOCAL PROJECTS TAB */}
-            {tab === 'layers' && (
-              <div className="tool-content control-content scroll-pane">
-                <div className="section-line"><span>{t(lang, 'compositionLayers')}</span><span className="count-tag">{studio.textLayers.length + (studio.decoration !== 'none' ? 3 : 2)}</span></div>
-                <div className="layers-list">
-                  {[...studio.textLayers].reverse().map((l, revIdx) => {
-                    const realIdx = studio.textLayers.length - 1 - revIdx
-                    return (
-                      <div key={l.id} className={`layer-row ${selectedTextId === l.id ? 'layer-row-selected' : ''}`}>
-                        <button className="layer-select-btn" onClick={() => { setSelectedTextId(l.id); setTab('text') }}>
-                          <Type size={14} /><span>{l.text.trim().slice(0, 22) || 'Empty text'}</span>
-                        </button>
-                        <div className="layer-btns">
-                          <button onClick={() => moveTextLayer(l.id, 1)} disabled={realIdx === studio.textLayers.length - 1} title="Move forward"><ArrowUp size={13} /></button>
-                          <button onClick={() => moveTextLayer(l.id, -1)} disabled={realIdx === 0} title="Move backward"><ArrowDown size={13} /></button>
-                          <button onClick={() => patchTextLayer(l.id, { visible: !l.visible })} title="Toggle visibility">{l.visible ? <Eye size={13} /> : <EyeOff size={13} />}</button>
-                          <button onClick={() => deleteTextLayer(l.id)} title="Delete layer"><Trash2 size={13} /></button>
-                        </div>
-                      </div>
-                    )
-                  })}
-                  {studio.decoration !== 'none' && (
-                    <div className="layer-row">
-                      <div className="layer-select-btn"><Sparkles size={14} /><span>Accent · {DECORATION_OPTIONS.find(d => d.id === studio.decoration)?.label}</span></div>
-                      <div className="layer-btns">
-                        <button onClick={() => updateStudio(prev => ({ ...prev, decorationVisible: !prev.decorationVisible }))} title="Toggle decoration">{studio.decorationVisible ? <Eye size={13} /> : <EyeOff size={13} />}</button>
-                      </div>
-                    </div>
-                  )}
-                  <div className="layer-row">
-                    <div className="layer-select-btn"><Frame size={14} /><span>Frame · {FRAME_OPTIONS.find(f => f.id === studio.frameStyle)?.label}</span></div>
-                    <div className="layer-btns">
-                      <button onClick={() => updateStudio(prev => ({ ...prev, frameVisible: !prev.frameVisible }))} title="Toggle frame">{studio.frameVisible ? <Eye size={13} /> : <EyeOff size={13} />}</button>
-                    </div>
-                  </div>
-                  <div className="layer-row">
-                    <div className="layer-select-btn"><ImagePlus size={14} /><span>Photograph {primaryPhoto ? `(${photos.filter(Boolean).length} loaded)` : '(preview art)'}</span></div>
-                    <div className="layer-btns">
-                      <button onClick={() => updateStudio(prev => ({ ...prev, photoVisible: !prev.photoVisible }))} title="Toggle photo">{studio.photoVisible ? <Eye size={13} /> : <EyeOff size={13} />}</button>
+                <div className="qr-section">
+                  <div className="section-line"><span><QrCode size={11} style={{ verticalAlign: 'middle', marginRight: 4 }} />{t(lang, 'qrHeading')}</span></div>
+                  <div className="qr-row">
+                    {qrDataUrl && <img className="qr-img" src={qrDataUrl} alt="Design configuration QR code" width={88} height={88} />}
+                    <div className="qr-meta">
+                      <p>{t(lang, 'qrPrivacy')}</p>
+                      <button className="mini-chip chip-accent" onClick={() => navigator.clipboard.writeText(presetUrl).then(() => showToast('Copied recipe link!')).catch(() => showToast('Copy failed.'))}><Copy size={11} /> {t(lang, 'copyLink')}</button>
                     </div>
                   </div>
                 </div>
 
-                <div className="section-line" style={{ marginTop: 8 }}><span>{t(lang, 'localProjects')}</span></div>
+                <div className="section-line"><span>{t(lang, 'localProjects')}</span></div>
                 <div className="project-box">
                   <input type="text" value={projectName} onChange={e => setProjectName(e.target.value)} placeholder="Project name…" />
                   <label className="checkbox-row">
@@ -924,9 +719,9 @@ function App() {
                   </label>
                   <div className="transform-row">
                     <button className="mini-chip chip-accent" onClick={handleSaveProject}><Save size={12} /> {t(lang, 'saveLocal')}</button>
-                    <button className="mini-chip" onClick={() => exportProjectJson({ name: projectName, updatedAt: Date.now(), state: studio, version: 1 })}><Download size={12} /> JSON</button>
+                    <button className="mini-chip" onClick={() => exportProjectJson({ name: projectName, updatedAt: Date.now(), state: studio, version: 2 })}><Download size={12} /> JSON</button>
                     <button className="mini-chip" onClick={() => importProjectRef.current?.click()}><FolderOpen size={12} /> {t(lang, 'openFile')}</button>
-                    <input ref={importProjectRef} type="file" accept=".json,application/json" className="visually-hidden" onChange={e => handleImportProjectFile(e.target.files?.[0])} />
+                    <input ref={importProjectRef} type="file" accept=".json,application/json" className="visually-hidden" onChange={e => handleImportFile(e.target.files?.[0])} />
                   </div>
                   {savedProjects.length > 0 && (
                     <div className="saved-list">
@@ -935,7 +730,7 @@ function App() {
                           <button className="saved-open" onClick={() => handleLoadProject(p)}>
                             <b>{p.name}</b><small>{new Date(p.updatedAt).toLocaleDateString()}</small>
                           </button>
-                          <button className="saved-del" onClick={() => handleDeleteProject(p.id)} aria-label={`Delete ${p.name}`}><Trash2 size={12} /></button>
+                          <button className="saved-del" onClick={async () => { await deleteLocalProject(p.id); setSavedProjects(await listLocalProjects()) }} aria-label={`Delete ${p.name}`}><Trash2 size={12} /></button>
                         </div>
                       ))}
                     </div>
@@ -943,25 +738,14 @@ function App() {
                 </div>
               </div>
             )}
-
-            <div className="export-card">
-              <div className="export-icon"><Download size={17} /></div>
-              <div>
-                <b>{t(lang, 'exportHeading')}</b>
-                <small>{t(lang, 'exportSub')}</small>
-              </div>
-              <button onClick={() => setExportOpen(true)} aria-label="Open export options" title="Export or share">
-                <ArrowRight size={16} />
-              </button>
-            </div>
           </aside>
         </section>
 
         <section className="promise-strip" id="about">
-          <div className="promise-intro"><span className="step-label">{t(lang, 'promiseLabel')}</span><h2>{t(lang, 'promiseTitle1')}<br /><em>{t(lang, 'promiseTitle2')}</em></h2></div>
-          <div className="promise-item"><LockKeyhole size={19} /><b>{t(lang, 'promise1Title')}</b><p>{t(lang, 'promise1Body')}</p></div>
-          <div className="promise-item"><CloudOff size={19} /><b>{t(lang, 'promise2Title')}</b><p>{t(lang, 'promise2Body')}</p></div>
-          <div className="promise-item"><Heart size={19} /><b>{t(lang, 'promise3Title')}</b><p>{t(lang, 'promise3Body')}</p></div>
+          <div className="promise-intro"><span className="step-label">A PROMISE, NOT A FEATURE</span><h2>Your memories<br /><em>stay yours.</em></h2></div>
+          <div className="promise-item"><LockKeyhole size={19} /><b>100% pure text art</b><p>By default, zero pixels of the source photo remain — every face is sculpted from multilingual words.</p></div>
+          <div className="promise-item"><CloudOff size={19} /><b>No accounts. No cloud.</b><p>No sign-ups, APIs, uploads, or subscriptions. Works offline after first load.</p></div>
+          <div className="promise-item"><Heart size={19} /><b>Free. Always.</b><p>Open source (MIT), made by ANISH ENTERPRISES.</p></div>
         </section>
       </main>
 
@@ -970,53 +754,6 @@ function App() {
         <span>Har Tasveer Mein Ek Kahani.</span>
         <span>© 2026 ANISH ENTERPRISES</span>
       </footer>
-
-      {/* EXPORT & QR PRESET MODAL */}
-      {exportOpen && (
-        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Export creation" onClick={() => setExportOpen(false)}>
-          <div className="modal-card modal-scroll" onClick={e => e.stopPropagation()}>
-            <div className="modal-head">
-              <div><span className="step-label">{t(lang, 'modalLabel')}</span><h3>{t(lang, 'modalTitle')}</h3></div>
-              <button className="icon-button small" onClick={() => setExportOpen(false)} aria-label="Close"><X size={15} /></button>
-            </div>
-            <label className="field-label">{t(lang, 'format')}
-              <div className="transform-row">
-                <button className={`mini-chip ${exportFormat === 'image/jpeg' ? 'chip-active' : ''}`} onClick={() => setExportFormat('image/jpeg')}>JPEG</button>
-                <button className={`mini-chip ${exportFormat === 'image/png' ? 'chip-active' : ''}`} onClick={() => setExportFormat('image/png')}>PNG</button>
-                {webpOk && <button className={`mini-chip ${exportFormat === 'image/webp' ? 'chip-active' : ''}`} onClick={() => setExportFormat('image/webp')}>WebP</button>}
-              </div>
-            </label>
-            <label className="field-label">{t(lang, 'resolution')}
-              <select value={exportWidth} onChange={e => setExportWidth(Number(e.target.value))}>
-                <option value={1200}>Standard · 1200px wide</option>
-                <option value={1800}>High · 1800px wide</option>
-                <option value={2400}>Print · 2400px wide</option>
-              </select>
-            </label>
-            {exportFormat !== 'image/png' && (
-              <label className="range-control"><span>{t(lang, 'quality')}<small>{exportQuality}%</small></span><input type="range" min="60" max="100" value={exportQuality} onChange={e => setExportQuality(Number(e.target.value))} /></label>
-            )}
-            <div className="modal-actions">
-              <button className="primary-button full-btn" onClick={handleExportDownload} disabled={exporting}><Download size={15} /> {exporting ? t(lang, 'rendering') : t(lang, 'downloadImage')}</button>
-              <button className="secondary-button full-btn" onClick={handleExportShare} disabled={exporting}><Share2 size={15} /> {t(lang, 'shareDevice')}</button>
-              <button className="secondary-button full-btn" onClick={handleExportHtml} disabled={exporting}><FileCode2 size={15} /> {t(lang, 'htmlCard')}</button>
-            </div>
-
-            <div className="qr-section">
-              <div className="section-line"><span><QrCode size={11} style={{ verticalAlign: 'middle', marginRight: 4 }} />{t(lang, 'qrHeading')}</span></div>
-              <div className="qr-row">
-                {qrDataUrl && <img className="qr-img" src={qrDataUrl} alt="Design configuration QR code" width={92} height={92} />}
-                <div className="qr-meta">
-                  <p>{t(lang, 'qrPrivacyNote')}</p>
-                  <button className="mini-chip chip-accent" onClick={handleCopyPresetUrl}><Copy size={11} /> {t(lang, 'copyPresetLink')}</button>
-                </div>
-              </div>
-            </div>
-
-            <p className="feature-footnote">{t(lang, 'exportFootnote')}</p>
-          </div>
-        </div>
-      )}
 
       {toast && <div className="toast" role="status">{toast}</div>}
     </div>

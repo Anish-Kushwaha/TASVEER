@@ -1,4 +1,4 @@
-import { renderComposition } from '../canvas/renderComposition'
+import { renderTextPortrait, renderTextPortraitSvg } from '../canvas/textPortraitEngine'
 import type { ExportFormat, LocalProjectRecord, StudioState } from '../types'
 
 function extensionForFormat(format: ExportFormat): string {
@@ -17,17 +17,16 @@ export async function loadImageElement(src: string | null): Promise<HTMLImageEle
   })
 }
 
-export async function renderToBlob(
+export async function renderPortraitToBlob(
   state: StudioState,
-  photoSources: string | (string | null)[] | null,
+  photoUrl: string | null,
   format: ExportFormat,
-  targetWidth = 1600,
+  targetWidth = 2200,
   quality = 0.94,
 ): Promise<{ blob: Blob; filename: string; width: number; height: number }> {
-  const list = Array.isArray(photoSources) ? photoSources : [photoSources]
-  const images = await Promise.all(list.map(src => loadImageElement(src)))
+  const image = await loadImageElement(photoUrl)
   const canvas = document.createElement('canvas')
-  renderComposition(canvas, state, images, targetWidth, 1)
+  renderTextPortrait(canvas, state, image, targetWidth, false)
   const blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(
       b => (b ? resolve(b) : reject(new Error('Export failed. Try another format.'))),
@@ -37,10 +36,17 @@ export async function renderToBlob(
   })
   return {
     blob,
-    filename: `tasveer-creation.${extensionForFormat(format)}`,
+    filename: `tasveer-text-portrait.${extensionForFormat(format)}`,
     width: canvas.width,
     height: canvas.height,
   }
+}
+
+export async function exportPortraitSvg(state: StudioState, photoUrl: string | null, targetWidth = 1200): Promise<void> {
+  const image = await loadImageElement(photoUrl)
+  const svg = renderTextPortraitSvg(state, image, targetWidth)
+  const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' })
+  downloadBlob(blob, 'tasveer-text-portrait.svg')
 }
 
 export function downloadBlob(blob: Blob, filename: string) {
@@ -54,13 +60,13 @@ export function downloadBlob(blob: Blob, filename: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1500)
 }
 
-export async function shareOrDownload(blob: Blob, filename: string, title = 'TASVEER Creation'): Promise<'shared' | 'downloaded'> {
-  const file = new File([blob], filename, { type: blob.type || 'image/jpeg' })
+export async function shareOrDownload(blob: Blob, filename: string, title = 'TASVEER Text Portrait'): Promise<'shared' | 'downloaded'> {
+  const file = new File([blob], filename, { type: blob.type || 'image/png' })
   if (typeof navigator !== 'undefined' && navigator.share && navigator.canShare?.({ files: [file] })) {
     try {
       await navigator.share({
         title,
-        text: 'Created privately with TASVEER — Har Tasveer Mein Ek Kahani.',
+        text: 'Built completely from multilingual words with TASVEER — Har Tasveer Mein Ek Kahani.',
         files: [file],
       })
       return 'shared'
@@ -83,15 +89,10 @@ export function escapeHtml(text: string): string {
 
 export async function exportMemoryCardHtml(
   state: StudioState,
-  photoSources: string | (string | null)[] | null,
-  title = 'A TASVEER Moment',
+  photoUrl: string | null,
+  title = 'A TASVEER Text Portrait',
 ): Promise<void> {
-  // Bake base composition without animated layers when any text layer uses animation
-  const hasAnim = state.textLayers.some(l => l.visible && l.animation !== 'none' && l.text.trim())
-  const staticState = hasAnim
-    ? { ...state, textLayers: state.textLayers.filter(l => l.animation === 'none') }
-    : state
-  const { blob } = await renderToBlob(staticState, photoSources, 'image/jpeg', 1400, 0.9)
+  const { blob } = await renderPortraitToBlob(state, photoUrl, 'image/png', 1800, 0.94)
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(String(reader.result))
@@ -99,17 +100,7 @@ export async function exportMemoryCardHtml(
     reader.readAsDataURL(blob)
   })
   const safeTitle = escapeHtml(title)
-  const primaryNote = state.textLayers[0]?.text ? escapeHtml(state.textLayers[0].text) : 'Har Tasveer Mein Ek Kahani.'
-  const animatedOverlay = hasAnim
-    ? state.textLayers
-        .filter(l => l.visible && l.animation !== 'none' && l.text.trim())
-        .map(l => {
-          const animClass = `anim-${l.animation}`
-          return `<div class="overlay-text ${animClass}" style="left:${l.x}%;top:${l.y}%;color:${escapeHtml(l.color)};opacity:${l.opacity / 100};font-weight:${l.weight};font-style:${l.italic ? 'italic' : 'normal'};text-align:${l.align};transform:translate(-50%,-50%) rotate(${l.rotation}deg)">${escapeHtml(l.uppercase ? l.text.toUpperCase() : l.text)}</div>`
-        })
-        .join('')
-    : ''
-
+  const safePhrase = escapeHtml(state.phraseInput || 'Har Tasveer Mein Ek Kahani.')
   const html = `<!doctype html>
 <html lang="en">
 <head>
@@ -118,44 +109,33 @@ export async function exportMemoryCardHtml(
 <title>${safeTitle} — TASVEER</title>
 <style>
   *{box-sizing:border-box}
-  body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#f6f2ed;color:#282521;font-family:Georgia,'Times New Roman',serif}
-  .card{max-width:520px;width:100%;background:#fffdfa;border:1px solid #eae4dc;border-radius:10px;padding:18px;box-shadow:0 20px 55px rgba(48,36,28,.1);text-align:center}
-  .stage{position:relative;overflow:hidden;border-radius:4px}
-  img{width:100%;height:auto;display:block}
-  .overlay-text{position:absolute;max-width:86%;text-shadow:0 2px 10px rgba(0,0,0,.38);font-size:clamp(16px,4.5vw,28px);line-height:1.25;white-space:pre-line}
-  .anim-fade{animation:tFade 1.1s ease-out both}
-  .anim-rise{animation:tRise 1.1s cubic-bezier(.22,1,.36,1) both}
-  .anim-drift{animation:tDrift 1.1s cubic-bezier(.22,1,.36,1) both}
-  .anim-typewriter{animation:tFade .9s ease-out both}
-  @keyframes tFade{from{opacity:0}to{opacity:1}}
-  @keyframes tRise{from{opacity:0;margin-top:20px}to{opacity:1;margin-top:0}}
-  @keyframes tDrift{from{opacity:0;margin-left:-24px}to{opacity:1;margin-left:0}}
-  @media(prefers-reduced-motion:reduce){.overlay-text{animation:none!important}}
-  h1{font-size:20px;font-weight:500;margin:18px 0 6px}
-  p{margin:0;color:#7e756c;font-size:13px;font-style:italic}
-  footer{margin-top:16px;padding-top:12px;border-top:1px solid #eae4dc;font:600 9px system-ui,sans-serif;letter-spacing:1.6px;color:#9b665f;text-transform:uppercase}
+  body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#12100f;color:#f5efe6;font-family:Georgia,'Times New Roman',serif}
+  .card{max-width:560px;width:100%;background:#1a1715;border:1px solid #35302c;border-radius:10px;padding:18px;box-shadow:0 24px 60px rgba(0,0,0,.45);text-align:center}
+  img{width:100%;height:auto;border-radius:4px;display:block;animation:reveal 1s ease-out both}
+  @keyframes reveal{from{opacity:0;transform:scale(.98)}to{opacity:1;transform:scale(1)}}
+  @media(prefers-reduced-motion:reduce){img{animation:none!important}}
+  h1{font-size:19px;font-weight:500;margin:18px 0 6px}
+  p{margin:0;color:#b8afa5;font-size:13px;font-style:italic}
+  footer{margin-top:16px;padding-top:12px;border-top:1px solid #35302c;font:600 9px system-ui,sans-serif;letter-spacing:1.6px;color:#d69b91;text-transform:uppercase}
 </style>
 </head>
 <body>
   <article class="card">
-    <div class="stage">
-      <img src="${dataUrl}" alt="${safeTitle}" />
-      ${animatedOverlay}
-    </div>
+    <img src="${dataUrl}" alt="${safeTitle}" />
     <h1>${safeTitle}</h1>
-    <p>${primaryNote}</p>
-    <footer>Created offline with TASVEER · Zero cloud uploads</footer>
+    <p>${safePhrase}</p>
+    <footer>Built purely from multilingual text with TASVEER · Zero cloud uploads</footer>
   </article>
 </body>
 </html>`
   const htmlBlob = new Blob([html], { type: 'text/html;charset=utf-8' })
-  downloadBlob(htmlBlob, 'tasveer-memory-card.html')
+  downloadBlob(htmlBlob, 'tasveer-text-portrait.html')
 }
 
 export function exportProjectJson(record: Omit<LocalProjectRecord, 'id'>) {
-  const json = JSON.stringify({ ...record, version: 1 }, null, 2)
+  const json = JSON.stringify({ ...record, version: 2 }, null, 2)
   const blob = new Blob([json], { type: 'application/json' })
-  downloadBlob(blob, `${(record.name || 'tasveer-project').toLowerCase().replace(/[^a-z0-9-_]+/g, '-')}.tasveer.json`)
+  downloadBlob(blob, `${(record.name || 'tasveer-portrait').toLowerCase().replace(/[^a-z0-9-_]+/g, '-')}.tasveer.json`)
 }
 
 export function isWebpSupported(): boolean {
