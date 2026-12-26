@@ -372,8 +372,8 @@ function sampleSourceField(
   aspectW: number,
   aspectH: number,
 ): SampledField {
-  const w = 220
-  const h = Math.max(80, Math.round((w * aspectH) / aspectW))
+  const w = 440
+  const h = Math.max(120, Math.round((w * aspectH) / aspectW))
   const canvas = document.createElement('canvas')
   canvas.width = w
   canvas.height = h
@@ -521,11 +521,15 @@ export function computePortraitLayout(
   const deck = new AntiRepeatDeck(rawTokens)
   const seqStream = state.mixMode === 'mixed' ? shuffleWithRng(rawTokens, makeRng(133791)) : rawTokens
 
-  const sizeMultiplier = state.mode === 'micro-dense' ? 0.68 : state.mode === 'contour-sharp' ? 0.9 : 1
-  const baseFontPx = Math.max(6.5, state.fontSize * sizeMultiplier * scale)
-  const lineStep = Math.max(baseFontPx * 0.9, baseFontPx * (state.lineDensity / 100))
+  const sizeMultiplier = state.mode === 'micro-dense' ? 0.65 : state.mode === 'contour-sharp' ? 0.84 : 0.94
+  const baseFontPx = Math.max(2.6, state.fontSize * sizeMultiplier * scale)
+  const lineStep = Math.max(baseFontPx * 0.82, baseFontPx * (state.lineDensity / 100))
   const edgeStrength = state.edgeBoost / 100
   const [inkR, inkG, inkB] = hexToRgb(state.inkHex)
+  const maxScale = state.mode === 'sculpted-ink' ? 1.12 : state.mode === 'contour-sharp' ? 1.08 : 1.02
+  const probeWeight = state.boldWeight ? 700 : 500
+  let lastMeasureFont = ''
+  const widthCache = new Map<string, number>()
 
   const angleRad = (state.flowAngle * Math.PI) / 180
   const pad = Math.abs(state.flowAngle) > 0.5 ? Math.max(width, drawH) * 0.22 : 0
@@ -551,7 +555,6 @@ export function computePortraitLayout(
       if (state.mixMode === 'bands') {
         tok = bandToken
       } else if (state.mixMode === 'diverse') {
-        // Avoid languages sitting directly above this slot in the previous row
         const estX0 = x
         const estX1 = x + baseFontPx * 8
         const aboveLangs = prevRowSpans
@@ -563,11 +566,18 @@ export function computePortraitLayout(
         tokenIdx++
       }
 
-      const maxScale = state.mode === 'sculpted-ink' ? 1.12 : state.mode === 'contour-sharp' ? 1.08 : 1.02
-      const probeWeight = state.boldWeight ? 700 : 500
-      measureCtx.font = `${probeWeight} ${baseFontPx * maxScale}px ${tok.fontFamily}`
-      const textWidth = Math.max(baseFontPx * 1.6, measureCtx.measureText(tok.text).width)
-      const gap = Math.max(baseFontPx * 0.65, baseFontPx * 0.92)
+      const cacheKey = tok.langCode + '|' + tok.text
+      let textWidth = widthCache.get(cacheKey)
+      if (textWidth === undefined) {
+        const mf = `${probeWeight} ${(baseFontPx * maxScale).toFixed(1)}px ${tok.fontFamily}`
+        if (mf !== lastMeasureFont) {
+          measureCtx.font = mf
+          lastMeasureFont = mf
+        }
+        textWidth = Math.max(baseFontPx * 1.4, measureCtx.measureText(tok.text).width)
+        widthCache.set(cacheKey, textWidth)
+      }
+      const gap = Math.max(baseFontPx * 0.45, baseFontPx * 0.68)
 
       const cx = x + textWidth / 2
       const cy = y
@@ -579,8 +589,6 @@ export function computePortraitLayout(
         const xLeft = rx - spanW / 2
         const xRight = rx + spanW / 2
         const sampleMid = sampleRegion(field, xLeft, ry - lineStep * 0.45, xRight, ry + lineStep * 0.45, width, drawH)
-        const sampleLeft = sampleRegion(field, xLeft, ry - lineStep * 0.42, rx - spanW * 0.12, ry + lineStep * 0.42, width, drawH)
-        const sampleRight = sampleRegion(field, rx + spanW * 0.12, ry - lineStep * 0.42, xRight, ry + lineStep * 0.42, width, drawH)
 
         const rawTone = lightBg ? 1 - sampleMid.luma : sampleMid.luma
         const toneStrength = smoothstep(rawTone)
@@ -590,55 +598,65 @@ export function computePortraitLayout(
             : sampleMid.edge * edgeStrength * 0.38
         const prominence = Math.max(0, Math.min(1, toneStrength * 0.92 + edgeBoostVal))
 
-        let opacity = 0.08 + Math.pow(prominence, 1.05) * 0.92
-        let fontSize = baseFontPx
-        let fontWeight = state.boldWeight ? (prominence > 0.36 ? 700 : 500) : 400
+        // Skip virtually invisible pixels in pitch-black/pure-white outer margins for fast high-res renders
+        if (prominence >= 0.03) {
+          let opacity = 0.08 + Math.pow(prominence, 1.05) * 0.92
+          let fontSize = baseFontPx
+          let fontWeight = state.boldWeight ? (prominence > 0.36 ? 700 : 500) : 400
 
-        if (state.mode === 'sculpted-ink') {
-          fontSize = baseFontPx * (0.76 + prominence * 0.34)
-          fontWeight = prominence > 0.52 ? 800 : prominence > 0.28 ? 600 : 400
-          opacity = 0.08 + Math.pow(prominence, 1.1) * 0.92
-        } else if (state.mode === 'contour-sharp') {
-          fontSize = baseFontPx * (0.86 + Math.min(0.2, edgeBoostVal * 0.26 + prominence * 0.14))
-          fontWeight = sampleMid.edge > 0.26 || prominence > 0.46 ? 800 : 500
-          opacity = 0.09 + Math.pow(prominence, 0.98) * 0.91
-        } else if (state.mode === 'micro-dense') {
-          opacity = 0.12 + Math.pow(prominence, 0.92) * 0.88
+          if (state.mode === 'sculpted-ink') {
+            fontSize = baseFontPx * (0.76 + prominence * 0.34)
+            fontWeight = prominence > 0.52 ? 800 : prominence > 0.28 ? 600 : 400
+            opacity = 0.08 + Math.pow(prominence, 1.1) * 0.92
+          } else if (state.mode === 'contour-sharp') {
+            fontSize = baseFontPx * (0.86 + Math.min(0.2, edgeBoostVal * 0.26 + prominence * 0.14))
+            fontWeight = sampleMid.edge > 0.26 || prominence > 0.46 ? 800 : 500
+            opacity = 0.09 + Math.pow(prominence, 0.98) * 0.91
+          } else if (state.mode === 'micro-dense') {
+            opacity = 0.12 + Math.pow(prominence, 0.92) * 0.88
+          }
+
+          let colorStart: string
+          let colorMid: string
+          let colorEnd: string
+          if (state.colorMode === 'photo') {
+            const boost = state.contrast / 100 - 1
+            const [mr, mg, mb] = boostRgb(sampleMid.r, sampleMid.g, sampleMid.b, lightBg, boost)
+            colorMid = `rgb(${mr},${mg},${mb})`
+            if (textWidth >= 20) {
+              const sampleLeft = sampleRegion(field, xLeft, ry - lineStep * 0.42, rx - spanW * 0.12, ry + lineStep * 0.42, width, drawH)
+              const sampleRight = sampleRegion(field, rx + spanW * 0.12, ry - lineStep * 0.42, xRight, ry + lineStep * 0.42, width, drawH)
+              const [lr, lg, lb] = boostRgb(sampleLeft.r, sampleLeft.g, sampleLeft.b, lightBg, boost)
+              const [rr, rg, rb] = boostRgb(sampleRight.r, sampleRight.g, sampleRight.b, lightBg, boost)
+              colorStart = `rgb(${lr},${lg},${lb})`
+              colorEnd = `rgb(${rr},${rg},${rb})`
+            } else {
+              colorStart = colorMid
+              colorEnd = colorMid
+            }
+          } else {
+            const mono = `rgb(${inkR},${inkG},${inkB})`
+            colorStart = mono
+            colorMid = mono
+            colorEnd = mono
+          }
+
+          words.push({
+            text: tok.text,
+            langCode: tok.langCode,
+            x: cx,
+            y: cy,
+            width: textWidth,
+            fontSize,
+            fontWeight,
+            fontFamily: tok.fontFamily,
+            dir: tok.dir,
+            colorStart,
+            colorMid,
+            colorEnd,
+            opacity: Math.max(0.05, Math.min(1, opacity)),
+          })
         }
-
-        let colorStart: string
-        let colorMid: string
-        let colorEnd: string
-        if (state.colorMode === 'photo') {
-          const boost = state.contrast / 100 - 1
-          const [lr, lg, lb] = boostRgb(sampleLeft.r, sampleLeft.g, sampleLeft.b, lightBg, boost)
-          const [mr, mg, mb] = boostRgb(sampleMid.r, sampleMid.g, sampleMid.b, lightBg, boost)
-          const [rr, rg, rb] = boostRgb(sampleRight.r, sampleRight.g, sampleRight.b, lightBg, boost)
-          colorStart = `rgb(${lr},${lg},${lb})`
-          colorMid = `rgb(${mr},${mg},${mb})`
-          colorEnd = `rgb(${rr},${rg},${rb})`
-        } else {
-          const mono = `rgb(${inkR},${inkG},${inkB})`
-          colorStart = mono
-          colorMid = mono
-          colorEnd = mono
-        }
-
-        words.push({
-          text: tok.text,
-          langCode: tok.langCode,
-          x: cx,
-          y: cy,
-          width: textWidth,
-          fontSize,
-          fontWeight,
-          fontFamily: tok.fontFamily,
-          dir: tok.dir,
-          colorStart,
-          colorMid,
-          colorEnd,
-          opacity: Math.max(0.05, Math.min(1, opacity)),
-        })
       }
 
       currRowSpans.push({ x0: x, x1: x + textWidth + gap, langCode: tok.langCode })
@@ -700,13 +718,22 @@ export function renderTextPortrait(
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
 
+  let lastFont = ''
+  let lastDir: 'ltr' | 'rtl' = 'ltr'
+
   for (const w of layout.words) {
     ctx.globalAlpha = w.opacity
-    ctx.font = `${w.fontWeight} ${w.fontSize.toFixed(1)}px ${w.fontFamily}`
-    ctx.direction = w.dir
+    const fStr = `${w.fontWeight} ${w.fontSize.toFixed(1)}px ${w.fontFamily}`
+    if (fStr !== lastFont) {
+      ctx.font = fStr
+      lastFont = fStr
+    }
+    if (w.dir !== lastDir) {
+      ctx.direction = w.dir
+      lastDir = w.dir
+    }
 
-    // Smooth per-word linear RGB gradient makes facial shading glide fluidly inside every word
-    if (state.colorMode === 'photo' && w.colorStart !== w.colorEnd) {
+    if (state.colorMode === 'photo' && w.width >= 20 && w.colorStart !== w.colorEnd) {
       const grad = ctx.createLinearGradient(w.x - w.width / 2, w.y, w.x + w.width / 2, w.y)
       grad.addColorStop(0, w.colorStart)
       grad.addColorStop(0.5, w.colorMid)

@@ -61,7 +61,7 @@ export function encodeDesignConfig(state: StudioState): string {
     cm: state.colorMode,
     ink: state.inkHex,
     bg: state.bgHex,
-    fs: Math.round(state.fontSize),
+    fs: Math.round(state.fontSize * 10) / 10,
     ld: Math.round(state.lineDensity),
     eb: Math.round(state.edgeBoost),
     fa: Math.round(state.flowAngle),
@@ -73,7 +73,10 @@ export function encodeDesignConfig(state: StudioState): string {
     r: state.ratio,
     rw: Math.round(state.customRatioW),
     rh: Math.round(state.customRatioH),
-    lg: state.enabledLangs.filter(code => MULTILINGUAL_SCRIPTS.some(s => s.code === code)),
+    lg:
+      state.enabledLangs.length === MULTILINGUAL_SCRIPTS.length
+        ? ['*']
+        : state.enabledLangs.filter(code => MULTILINGUAL_SCRIPTS.some(s => s.code === code)),
   }
   return toBase64Url(JSON.stringify(payload))
 }
@@ -81,7 +84,7 @@ export function encodeDesignConfig(state: StudioState): string {
 export function decodeDesignConfig(raw: string): Partial<StudioState> | null {
   try {
     const token = raw.startsWith('#preset=') ? raw.slice('#preset='.length) : raw.startsWith('preset=') ? raw.slice('preset='.length) : raw
-    if (!token || token.length > 1024) return null
+    if (!token || token.length > 2048) return null
     const parsed = JSON.parse(fromBase64Url(token)) as Record<string, unknown>
     if (parsed.v !== 2) return null
 
@@ -91,7 +94,9 @@ export function decodeDesignConfig(raw: string): Partial<StudioState> | null {
     const colorMode: 'photo' | 'mono' = parsed.cm === 'mono' ? 'mono' : 'photo'
     const ratio = typeof parsed.r === 'string' && (/^\d{1,2}:\d{1,2}$/.test(parsed.r) || parsed.r === 'custom') ? parsed.r : '4:5'
     const validCodes = Array.isArray(parsed.lg)
-      ? parsed.lg.filter((c): c is string => typeof c === 'string' && MULTILINGUAL_SCRIPTS.some(s => s.code === c))
+      ? parsed.lg.includes('*')
+        ? MULTILINGUAL_SCRIPTS.map(s => s.code)
+        : parsed.lg.filter((c): c is string => typeof c === 'string' && MULTILINGUAL_SCRIPTS.some(s => s.code === c))
       : undefined
 
     return {
@@ -100,14 +105,14 @@ export function decodeDesignConfig(raw: string): Partial<StudioState> | null {
       colorMode,
       inkHex: validHex(parsed.ink, '#f5efe6'),
       bgHex: validHex(parsed.bg, '#0d0c0b'),
-      fontSize: clamp(parsed.fs, 7, 26, 13),
-      lineDensity: clamp(parsed.ld, 85, 150, 108),
-      edgeBoost: clamp(parsed.eb, 0, 100, 45),
+      fontSize: clamp(parsed.fs, 3.5, 24, 6.5),
+      lineDensity: clamp(parsed.ld, 80, 150, 94),
+      edgeBoost: clamp(parsed.eb, 0, 100, 58),
       flowAngle: clamp(parsed.fa, -20, 20, 0),
       boldWeight: Boolean(parsed.bw),
-      brightness: clamp(parsed.b, 50, 160, 108),
-      contrast: clamp(parsed.c, 50, 200, 128),
-      gamma: clamp(parsed.gm, 50, 180, 95),
+      brightness: clamp(parsed.b, 50, 160, 122),
+      contrast: clamp(parsed.c, 50, 200, 134),
+      gamma: clamp(parsed.gm, 50, 180, 82),
       invertTones: Boolean(parsed.iv),
       ratio,
       customRatioW: clamp(parsed.rw, 1, 30, 4),
