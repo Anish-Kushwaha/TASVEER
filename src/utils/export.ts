@@ -19,14 +19,15 @@ export async function loadImageElement(src: string | null): Promise<HTMLImageEle
 
 export async function renderToBlob(
   state: StudioState,
-  photoUrl: string | null,
+  photoSources: string | (string | null)[] | null,
   format: ExportFormat,
   targetWidth = 1600,
   quality = 0.94,
 ): Promise<{ blob: Blob; filename: string; width: number; height: number }> {
-  const image = await loadImageElement(photoUrl)
+  const list = Array.isArray(photoSources) ? photoSources : [photoSources]
+  const images = await Promise.all(list.map(src => loadImageElement(src)))
   const canvas = document.createElement('canvas')
-  renderComposition(canvas, state, image, targetWidth)
+  renderComposition(canvas, state, images, targetWidth, 1)
   const blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob(
       b => (b ? resolve(b) : reject(new Error('Export failed. Try another format.'))),
@@ -71,7 +72,7 @@ export async function shareOrDownload(blob: Blob, filename: string, title = 'TAS
   return 'downloaded'
 }
 
-function escapeHtml(text: string): string {
+export function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -82,10 +83,15 @@ function escapeHtml(text: string): string {
 
 export async function exportMemoryCardHtml(
   state: StudioState,
-  photoUrl: string | null,
+  photoSources: string | (string | null)[] | null,
   title = 'A TASVEER Moment',
 ): Promise<void> {
-  const { blob } = await renderToBlob(state, photoUrl, 'image/jpeg', 1400, 0.9)
+  // Bake base composition without animated layers when any text layer uses animation
+  const hasAnim = state.textLayers.some(l => l.visible && l.animation !== 'none' && l.text.trim())
+  const staticState = hasAnim
+    ? { ...state, textLayers: state.textLayers.filter(l => l.animation === 'none') }
+    : state
+  const { blob } = await renderToBlob(staticState, photoSources, 'image/jpeg', 1400, 0.9)
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(String(reader.result))
@@ -93,7 +99,17 @@ export async function exportMemoryCardHtml(
     reader.readAsDataURL(blob)
   })
   const safeTitle = escapeHtml(title)
-  const note = state.textLayers[0]?.text ? escapeHtml(state.textLayers[0].text) : 'Har Tasveer Mein Ek Kahani.'
+  const primaryNote = state.textLayers[0]?.text ? escapeHtml(state.textLayers[0].text) : 'Har Tasveer Mein Ek Kahani.'
+  const animatedOverlay = hasAnim
+    ? state.textLayers
+        .filter(l => l.visible && l.animation !== 'none' && l.text.trim())
+        .map(l => {
+          const animClass = `anim-${l.animation}`
+          return `<div class="overlay-text ${animClass}" style="left:${l.x}%;top:${l.y}%;color:${escapeHtml(l.color)};opacity:${l.opacity / 100};font-weight:${l.weight};font-style:${l.italic ? 'italic' : 'normal'};text-align:${l.align};transform:translate(-50%,-50%) rotate(${l.rotation}deg)">${escapeHtml(l.uppercase ? l.text.toUpperCase() : l.text)}</div>`
+        })
+        .join('')
+    : ''
+
   const html = `<!doctype html>
 <html lang="en">
 <head>
@@ -104,7 +120,17 @@ export async function exportMemoryCardHtml(
   *{box-sizing:border-box}
   body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#f6f2ed;color:#282521;font-family:Georgia,'Times New Roman',serif}
   .card{max-width:520px;width:100%;background:#fffdfa;border:1px solid #eae4dc;border-radius:10px;padding:18px;box-shadow:0 20px 55px rgba(48,36,28,.1);text-align:center}
-  img{width:100%;height:auto;border-radius:4px;display:block}
+  .stage{position:relative;overflow:hidden;border-radius:4px}
+  img{width:100%;height:auto;display:block}
+  .overlay-text{position:absolute;max-width:86%;text-shadow:0 2px 10px rgba(0,0,0,.38);font-size:clamp(16px,4.5vw,28px);line-height:1.25;white-space:pre-line}
+  .anim-fade{animation:tFade 1.1s ease-out both}
+  .anim-rise{animation:tRise 1.1s cubic-bezier(.22,1,.36,1) both}
+  .anim-drift{animation:tDrift 1.1s cubic-bezier(.22,1,.36,1) both}
+  .anim-typewriter{animation:tFade .9s ease-out both}
+  @keyframes tFade{from{opacity:0}to{opacity:1}}
+  @keyframes tRise{from{opacity:0;margin-top:20px}to{opacity:1;margin-top:0}}
+  @keyframes tDrift{from{opacity:0;margin-left:-24px}to{opacity:1;margin-left:0}}
+  @media(prefers-reduced-motion:reduce){.overlay-text{animation:none!important}}
   h1{font-size:20px;font-weight:500;margin:18px 0 6px}
   p{margin:0;color:#7e756c;font-size:13px;font-style:italic}
   footer{margin-top:16px;padding-top:12px;border-top:1px solid #eae4dc;font:600 9px system-ui,sans-serif;letter-spacing:1.6px;color:#9b665f;text-transform:uppercase}
@@ -112,9 +138,12 @@ export async function exportMemoryCardHtml(
 </head>
 <body>
   <article class="card">
-    <img src="${dataUrl}" alt="${safeTitle}" />
+    <div class="stage">
+      <img src="${dataUrl}" alt="${safeTitle}" />
+      ${animatedOverlay}
+    </div>
     <h1>${safeTitle}</h1>
-    <p>${note}</p>
+    <p>${primaryNote}</p>
     <footer>Created offline with TASVEER · Zero cloud uploads</footer>
   </article>
 </body>

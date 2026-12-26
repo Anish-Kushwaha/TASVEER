@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tasveer-shell-v2'
+const CACHE_NAME = 'tasveer-shell-v3'
 const APP_SHELL = ['./', './manifest.webmanifest', './icons/tasveer.svg']
 
 self.addEventListener('install', event => {
