@@ -2,21 +2,24 @@
 
 **Har Tasveer Mein Ek Kahani.**
 
-TASVEER is a free, open-source, privacy-first **Multilingual Text Portrait Studio** by **ANISH ENTERPRISES**. Upload any photograph and **rebuild the entire person purely out of repeating words with the same meaning across 36 world & Indian languages** — directly in your browser, with zero backend, zero uploads, and zero tracking.
+TASVEER is a free, open-source, privacy-first **Multilingual Text Portrait Studio** by **ANISH ENTERPRISES**. Upload any photograph and **rebuild the entire person purely out of ultra-fine repeating words with the same meaning across 102 world & Indian languages** — directly in your browser, with zero backend, zero uploads, and zero tracking.
 
 **Live app:** https://anish-kushwaha.online/TASVEER/
 
-## Core capabilities
-- **Fluid Pure-Text Portrait Engine (`v0.4`)** (`src/canvas/textPortraitEngine.ts`):
-  - **Gaussian luminance smoothing** + **smoothstep tone curves** + **Sobel facial contour boosting** so faces, eyes, lips, and shadows glide smoothly without jagged pixel steps (`0%` photo underlay by default).
-  - **Per-word linear RGB gradient shading** samples left, center, and right colors under every single word so color flows naturally across cheekbones and eyelids.
-  - **Smart Anti-Repeat Deck + Golden-Ratio Row Stagger**: guarantees every active language cycles before repeating, avoiding horizontal repeats and vertical row stacking.
-- **36 Languages & Offline Meaning Packs** (`src/data/multilingual.ts`):
-  - **13 Indian languages** (`हिन्दी`, `اردو`, `বাংলা`, `ਪੰਜਾਬੀ`, `मराठी`, `ગુજરાતી`, `தமிழ்`, `తెలుగు`, `ಕನ್ನಡ`, `മലയാളം`, `ଓଡ଼ିଆ`, `অসমীয়া`, `संस्कृतम्`) + **English** + **22 global languages** (`العربية`, `فارسی`, `עברית`, `Türkçe`, `Français`, `Español`, `Italiano`, `Deutsch`, `Português`, `Nederlands`, `Polski`, `Svenska`, `Ελληνικά`, `Русский`, `Українська`, `Kiswahili`, `Bahasa Indonesia`, `Tiếng Việt`, `ไทย`, `日本語`, `한국어`, `中文`).
-  - Proper **RTL rendering** for Urdu, Arabic, Persian, and Hebrew.
-  - **10 ready same-meaning phrase packs** + offline word glossary (all 36 languages enabled by default for maximum variety). Custom phrases outside the offline library remain editable per language without any external API call.
-- **4 Pure-Text Rendering Modes**: `Contour Sharp`, `Color Text`, `Sculpted Ink`, and `Micro Text`.
-- **Exports & Privacy**: infinitely scalable **Vector SVG** (`<text>` nodes), high-res **PNG / JPEG / WebP** (EXIF stripped), Web Share API, self-contained HTML poster, privacy-safe **Design Recipe QR** (settings + language codes only — never photos or messages), and opt-in **IndexedDB / `.tasveer.json`** local projects.
+## Core capabilities (`v0.5`)
+- **Ultra-HD Micro-Text Engine** (`src/canvas/textPortraitEngine.ts`):
+  - **440px luminance/RGB sampling** with Gaussian smoothing, smoothstep tone mapping, and Sobel facial contour boosting.
+  - Micro-text sizing down to **`3.5px`** (default **`6.5px`**) + per-word linear RGB gradient shading + font/width caching & background culling for blazing-fast high-megapixel renders (`0%` photo underlay by default).
+  - **Smart Anti-Repeat Deck + Golden-Ratio Stagger**: cycles through all **102 languages** before repeating any, avoiding horizontal repeats and vertical row stacking.
+- **102 Authentic Languages** (`src/data/multilingual.ts`):
+  - All **102 languages** enabled by default — including **20 South Asian languages** (`Hindi`, `Urdu`, `Bengali`, `Punjabi`, `Marathi`, `Gujarati`, `Tamil`, `Telugu`, `Kannada`, `Malayalam`, `Odia`, `Assamese`, `Sanskrit`, `Nepali`, `Maithili`, `Bhojpuri`, `Konkani`, `Sinhala`, `Sindhi`, `English`), **8 RTL scripts** (`Urdu`, `Sindhi`, `Arabic`, `Persian`, `Pashto`, `Kurdish`, `Hebrew`, `Yiddish` — auto RTL), European, Caucasus, East/Southeast Asian, African, and Oceanic languages.
+  - Full 102-language coverage for `"I love you"` & `"Thank you"`, rich multi-language packs for `"Forever yours"`, `"Happy Birthday"`, `"Every photo tells a story"`, `"My family"`, `"Keep smiling"`, `"Friends forever"`, `"Peace and light"`, and `"My everything"`, plus searchable language filter & quick chips (`All 102`, `Indian 20`, `Global 36`, `RTL 8`).
+- **Interactive Zoom In / Out (`1× – 8×`)**:
+  - Smooth `−` / `+` buttons, **`1×–8×` slider**, **mouse-wheel zoom**, **touch pinch-to-zoom**, **double-click (`1× ↔ 3×`)**, and **drag-to-pan** when zoomed in.
+  - Toggleable **`HD 1.6K` / `Ultra 2.4K`** live canvas backing resolution so micro-words remain razor-sharp while zooming inside the site.
+- **Exports & Privacy**:
+  - **`2000px` HD / `3200px` 4K (~13 MP) / `4800px` Ultra (~29 MP) / `6000px` Gallery (~45 MP)** PNG, JPEG, and WebP (EXIF stripped).
+  - Infinite **Vector SVG** (`<text>` nodes), Web Share API, self-contained HTML poster, compact privacy-safe **Design Recipe QR** (encodes all-102 as `'*'`, zero photos or private messages), and opt-in **IndexedDB / `.tasveer.json`** local projects.
 
 ## Development & Tests
 ```bash

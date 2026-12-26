@@ -38,9 +38,12 @@ function App() {
   const [fileName, setFileName] = useState('')
   const [dragOver, setDragOver] = useState(false)
   const [peekOriginal, setPeekOriginal] = useState(false)
-  const [inspectZoom, setInspectZoom] = useState<1 | 2 | 3>(1)
+  const [viewZoom, setViewZoom] = useState(1)
+  const [viewPan, setViewPan] = useState({ x: 0, y: 0 })
+  const [liveWidth, setLiveWidth] = useState<1600 | 2400>(1600)
+  const [langQuery, setLangQuery] = useState('')
 
-  const [exportWidth, setExportWidth] = useState(2200)
+  const [exportWidth, setExportWidth] = useState(3200)
   const [exporting, setExporting] = useState(false)
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null)
   const [presetUrl, setPresetUrl] = useState('')
@@ -55,7 +58,10 @@ function App() {
   const inputRef = useRef<HTMLInputElement>(null)
   const importProjectRef = useRef<HTMLInputElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number; snapshot: StudioState } | null>(null)
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map())
+  const pinchStartDistRef = useRef<number | null>(null)
+  const pinchStartZoomRef = useRef<number>(1)
+  const dragRef = useRef<{ mode: 'view' | 'photo'; startX: number; startY: number; origX: number; origY: number; snapshot: StudioState } | null>(null)
 
   const showToast = useCallback((msg: string) => {
     setToast(msg)
@@ -127,15 +133,15 @@ function App() {
 
   useEffect(() => () => { if (photo && photo.startsWith('blob:')) URL.revokeObjectURL(photo) }, [photo])
 
-  // Render live text portrait preview smoothly via rAF
+  // Render live text portrait preview smoothly via rAF at crisp high resolution
   useEffect(() => {
     const canvas = canvasRef.current
     if (!canvas) return
     const raf = window.requestAnimationFrame(() => {
-      renderTextPortrait(canvas, studio, photoEl, 960, peekOriginal)
+      renderTextPortrait(canvas, studio, photoEl, liveWidth, peekOriginal)
     })
     return () => window.cancelAnimationFrame(raf)
-  }, [studio, photoEl, peekOriginal])
+  }, [studio, photoEl, peekOriginal, liveWidth])
 
   // Generate QR recipe when Save tab opens or style changes
   useEffect(() => {
@@ -187,23 +193,25 @@ function App() {
   function applyPack(packId: string) {
     const pack = PHRASE_PACKS.find(p => p.id === packId)
     if (!pack) return
+    const count = Object.values(pack.translations).filter(Boolean).length
     updateStudio(prev => ({
       ...prev,
       phraseInput: pack.label,
       translations: { ...pack.translations },
     }))
-    setMatchNotice(`Loaded "${pack.label}" across all 36 languages offline.`)
+    setMatchNotice(`Loaded "${pack.label}" across ${count} languages offline.`)
   }
 
   function handleAutoTranslate() {
     const result = autoTranslateOffline(studio.phraseInput)
+    const count = Object.values(result.translations).filter(Boolean).length
     if (result.matched === 'pack') {
       updateStudio(prev => ({ ...prev, translations: { ...result.translations } }))
-      setMatchNotice('Matched an offline multilingual pack across 36 languages.')
-      showToast('Auto-filled 36 languages offline!')
+      setMatchNotice(`Matched an offline multilingual pack across ${count} languages.`)
+      showToast(`Auto-filled ${count} languages offline!`)
     } else if (result.matched === 'glossary') {
       updateStudio(prev => ({ ...prev, translations: { ...result.translations } }))
-      setMatchNotice('Matched offline word glossary across 36 languages.')
+      setMatchNotice(`Matched offline word glossary across ${count} languages.`)
       showToast('Filled matching glossary words!')
     } else {
       updateStudio(prev => ({
@@ -236,25 +244,69 @@ function App() {
     }))
   }
 
+  function clampZoom(z: number) {
+    return Math.max(1, Math.min(8, Math.round(z * 100) / 100))
+  }
+
+  function setZoomClean(z: number) {
+    const next = clampZoom(z)
+    setViewZoom(next)
+    if (next <= 1.01) setViewPan({ x: 0, y: 0 })
+  }
+
   function resetAll() {
     setPhoto(prev => { if (prev && prev.startsWith('blob:')) URL.revokeObjectURL(prev); return null })
     setFileName('')
-    setInspectZoom(1)
+    setViewZoom(1)
+    setViewPan({ x: 0, y: 0 })
     setMatchNotice('')
     updateStudio(() => DEFAULT_PORTRAIT_STATE)
     showToast('Studio reset.')
   }
 
+  function onCanvasWheel(e: React.WheelEvent<HTMLDivElement>) {
+    e.preventDefault()
+    const delta = e.deltaY < 0 ? 0.35 : -0.35
+    setZoomClean(viewZoom + delta * Math.max(1, viewZoom * 0.45))
+  }
+
   function onCanvasPointerDown(e: React.PointerEvent<HTMLCanvasElement>) {
-    if (inspectZoom > 1) return
     e.currentTarget.setPointerCapture(e.pointerId)
-    dragRef.current = { startX: e.clientX, startY: e.clientY, origX: studio.panX, origY: studio.panY, snapshot: studio }
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    if (pointersRef.current.size === 2) {
+      const pts = Array.from(pointersRef.current.values())
+      pinchStartDistRef.current = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y)
+      pinchStartZoomRef.current = viewZoom
+      dragRef.current = null
+      return
+    }
+    if (viewZoom > 1.01) {
+      dragRef.current = { mode: 'view', startX: e.clientX, startY: e.clientY, origX: viewPan.x, origY: viewPan.y, snapshot: studio }
+    } else {
+      dragRef.current = { mode: 'photo', startX: e.clientX, startY: e.clientY, origX: studio.panX, origY: studio.panY, snapshot: studio }
+    }
   }
 
   function onCanvasPointerMove(e: React.PointerEvent<HTMLCanvasElement>) {
+    if (pointersRef.current.has(e.pointerId)) {
+      pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    }
+    if (pointersRef.current.size === 2 && pinchStartDistRef.current) {
+      const pts = Array.from(pointersRef.current.values())
+      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y)
+      setZoomClean(pinchStartZoomRef.current * (dist / pinchStartDistRef.current))
+      return
+    }
     const d = dragRef.current
     const canvas = canvasRef.current
     if (!d || !canvas) return
+    if (d.mode === 'view') {
+      setViewPan({
+        x: Math.round(d.origX + (e.clientX - d.startX)),
+        y: Math.round(d.origY + (e.clientY - d.startY)),
+      })
+      return
+    }
     const rect = canvas.getBoundingClientRect()
     const dx = ((e.clientX - d.startX) / rect.width) * 100
     const dy = ((e.clientY - d.startY) / rect.height) * 100
@@ -265,11 +317,15 @@ function App() {
     }))
   }
 
-  function onCanvasPointerUp() {
+  function onCanvasPointerUp(e: React.PointerEvent<HTMLCanvasElement>) {
+    pointersRef.current.delete(e.pointerId)
+    if (pointersRef.current.size < 2) pinchStartDistRef.current = null
     const d = dragRef.current
     if (!d) return
-    setPast(p => [...p.slice(-(MAX_HISTORY - 1)), d.snapshot])
-    setFuture([])
+    if (d.mode === 'photo') {
+      setPast(p => [...p.slice(-(MAX_HISTORY - 1)), d.snapshot])
+      setFuture([])
+    }
     dragRef.current = null
   }
 
@@ -429,15 +485,21 @@ function App() {
             </div>
 
             <div
-              className={`canvas-stage portrait-stage ${dragOver ? 'stage-dragover' : ''} ${inspectZoom > 1 ? 'stage-zoomed' : ''}`}
+              className={`canvas-stage portrait-stage ${dragOver ? 'stage-dragover' : ''} ${viewZoom > 1.01 ? 'stage-zoomed' : ''}`}
               onDragOver={e => { e.preventDefault(); setDragOver(true) }}
               onDragLeave={() => setDragOver(false)}
               onDrop={e => { e.preventDefault(); setDragOver(false); handleFile(e.dataTransfer.files?.[0]) }}
+              onWheel={onCanvasWheel}
+              onDoubleClick={() => setZoomClean(viewZoom > 1.5 ? 1 : 3)}
             >
               <canvas
                 ref={canvasRef}
                 className="live-canvas"
-                style={{ transform: inspectZoom > 1 ? `scale(${inspectZoom})` : undefined, transformOrigin: 'center center' }}
+                style={{
+                  transform: viewZoom > 1.01 ? `translate(${viewPan.x}px, ${viewPan.y}px) scale(${viewZoom})` : undefined,
+                  transformOrigin: 'center center',
+                  cursor: viewZoom > 1.01 ? 'grab' : 'move',
+                }}
                 aria-label="Multilingual text portrait preview built completely out of words"
                 onPointerDown={onCanvasPointerDown}
                 onPointerMove={onCanvasPointerMove}
@@ -447,13 +509,29 @@ function App() {
             </div>
 
             <div className="inspect-bar">
-              <span className="inspect-label"><ZoomIn size={13} /> Inspect words:</span>
-              {([1, 2, 3] as const).map(z => (
-                <button key={z} className={`mini-chip ${inspectZoom === z ? 'chip-active' : ''}`} onClick={() => setInspectZoom(z)}>
-                  {z}×
-                </button>
-              ))}
-              <span className="inspect-count">{studio.enabledLangs.length} languages · {studio.underlayOpacity === 0 ? '100% pure text' : `${studio.underlayOpacity}% guide`}</span>
+              <span className="inspect-label"><ZoomIn size={13} /> Zoom:</span>
+              <button className="mini-chip" onClick={() => setZoomClean(viewZoom - 0.5)} disabled={viewZoom <= 1} aria-label="Zoom out">−</button>
+              <input
+                type="range"
+                className="zoom-slider-inline"
+                min="1"
+                max="8"
+                step="0.1"
+                value={viewZoom}
+                onChange={e => setZoomClean(Number(e.target.value))}
+                aria-label="Zoom level"
+              />
+              <button className="mini-chip" onClick={() => setZoomClean(viewZoom + 0.5)} disabled={viewZoom >= 8} aria-label="Zoom in">+</button>
+              <span className="zoom-readout">{viewZoom.toFixed(1)}×</span>
+              {viewZoom > 1.01 && <button className="mini-chip" onClick={() => setZoomClean(1)}>Reset</button>}
+              <button
+                className={`mini-chip ${liveWidth === 2400 ? 'chip-active' : ''}`}
+                onClick={() => setLiveWidth(w => (w === 1600 ? 2400 : 1600))}
+                title="Toggle live canvas backing resolution (1600px HD vs 2400px Ultra HD)"
+              >
+                {liveWidth === 2400 ? 'Ultra 2.4K' : 'HD 1.6K'}
+              </button>
+              <span className="inspect-count">{studio.enabledLangs.length} langs · {studio.underlayOpacity === 0 ? 'pure text' : `${studio.underlayOpacity}% guide`}</span>
             </div>
 
             <div className="canvas-footer">
@@ -516,12 +594,24 @@ function App() {
 
                 <div className="section-line"><span>{t(lang, 'activeLanguages')}</span><span className="count-tag">{studio.enabledLangs.length}/{MULTILINGUAL_SCRIPTS.length}</span></div>
                 <div className="chip-grid">
-                  <button className="mini-chip chip-accent" onClick={() => updateStudio(prev => ({ ...prev, enabledLangs: MULTILINGUAL_SCRIPTS.map(m => m.code) }))}>All 36</button>
-                  <button className="mini-chip" onClick={() => updateStudio(prev => ({ ...prev, enabledLangs: ['hi', 'ur', 'bn', 'pa', 'mr', 'gu', 'ta', 'te', 'kn', 'ml', 'or', 'as', 'sa'] }))}>Indian 13</button>
-                  <button className="mini-chip" onClick={() => updateStudio(prev => ({ ...prev, enabledLangs: ['en', 'hi', 'ur', 'fr', 'es', 'ar', 'fa', 'ja', 'ko', 'ru'] }))}>Global 10</button>
+                  <button className="mini-chip chip-accent" onClick={() => updateStudio(prev => ({ ...prev, enabledLangs: MULTILINGUAL_SCRIPTS.map(m => m.code) }))}>All 102</button>
+                  <button className="mini-chip" onClick={() => updateStudio(prev => ({ ...prev, enabledLangs: ['hi', 'ur', 'bn', 'pa', 'mr', 'gu', 'ta', 'te', 'kn', 'ml', 'or', 'as', 'sa', 'ne', 'mai', 'bho', 'kok', 'si', 'sd', 'en'] }))}>Indian 20</button>
+                  <button className="mini-chip" onClick={() => updateStudio(prev => ({ ...prev, enabledLangs: ['en', 'hi', 'ur', 'bn', 'pa', 'mr', 'gu', 'ta', 'te', 'kn', 'ml', 'or', 'as', 'sa', 'ar', 'fa', 'he', 'tr', 'fr', 'es', 'it', 'de', 'pt', 'nl', 'pl', 'sv', 'el', 'ru', 'uk', 'sw', 'id', 'vi', 'th', 'ja', 'ko', 'zh'] }))}>Global 36</button>
+                  <button className="mini-chip" onClick={() => updateStudio(prev => ({ ...prev, enabledLangs: MULTILINGUAL_SCRIPTS.filter(m => m.dir === 'rtl').map(m => m.code) }))}>RTL 8</button>
                 </div>
-                <div className="chip-grid">
-                  {MULTILINGUAL_SCRIPTS.map(m => {
+                <input
+                  type="text"
+                  className="lang-search-input"
+                  value={langQuery}
+                  onChange={e => setLangQuery(e.target.value)}
+                  placeholder="Search 102 languages (e.g. Tamil, Arabic, Japanese…)"
+                />
+                <div className="chip-grid lang-chip-scroll">
+                  {MULTILINGUAL_SCRIPTS.filter(m => {
+                    const q = langQuery.trim().toLowerCase()
+                    if (!q) return true
+                    return m.label.toLowerCase().includes(q) || m.native.toLowerCase().includes(q) || m.code.toLowerCase().includes(q)
+                  }).map(m => {
                     const active = studio.enabledLangs.includes(m.code)
                     return (
                       <button
@@ -537,7 +627,12 @@ function App() {
                 </div>
 
                 <div className="lang-editor-list">
-                  {studio.enabledLangs.map(code => {
+                  {studio.enabledLangs.filter(code => {
+                    const q = langQuery.trim().toLowerCase()
+                    if (!q) return (studio.translations[code] ?? '').trim().length > 0
+                    const meta = MULTILINGUAL_SCRIPTS.find(m => m.code === code)
+                    return meta ? meta.label.toLowerCase().includes(q) || meta.native.toLowerCase().includes(q) || meta.code.toLowerCase().includes(q) : false
+                  }).slice(0, langQuery.trim() ? 30 : 12).map(code => {
                     const meta = MULTILINGUAL_SCRIPTS.find(m => m.code === code)
                     if (!meta) return null
                     return (
@@ -554,6 +649,9 @@ function App() {
                       </label>
                     )
                   })}
+                  {!langQuery.trim() && studio.enabledLangs.length > 12 && (
+                    <p className="feature-footnote">Showing first 12 active language editors — search above to edit any of the 102 languages.</p>
+                  )}
                 </div>
 
                 <label className="field-label">{t(lang, 'customExtra')}
@@ -623,8 +721,8 @@ function App() {
                   ))}
                 </div>
 
-                <label className="range-control"><span>{t(lang, 'wordSize')}<small>{studio.fontSize}px</small></span><input type="range" min="7" max="24" step="0.5" value={studio.fontSize} onChange={e => updateStudio(prev => ({ ...prev, fontSize: Number(e.target.value) }), false)} /></label>
-                <label className="range-control"><span>{t(lang, 'lineDensity')}<small>{studio.lineDensity}%</small></span><input type="range" min="85" max="150" value={studio.lineDensity} onChange={e => updateStudio(prev => ({ ...prev, lineDensity: Number(e.target.value) }), false)} /></label>
+                <label className="range-control"><span>{t(lang, 'wordSize')}<small>{studio.fontSize}px</small></span><input type="range" min="3.5" max="20" step="0.5" value={studio.fontSize} onChange={e => updateStudio(prev => ({ ...prev, fontSize: Number(e.target.value) }), false)} /></label>
+                <label className="range-control"><span>{t(lang, 'lineDensity')}<small>{studio.lineDensity}%</small></span><input type="range" min="80" max="140" value={studio.lineDensity} onChange={e => updateStudio(prev => ({ ...prev, lineDensity: Number(e.target.value) }), false)} /></label>
                 <label className="range-control"><span>{t(lang, 'edgeBoost')}<small>{studio.edgeBoost}%</small></span><input type="range" min="0" max="100" value={studio.edgeBoost} onChange={e => updateStudio(prev => ({ ...prev, edgeBoost: Number(e.target.value) }), false)} /></label>
                 <label className="range-control"><span>{t(lang, 'flowAngle')}<small>{studio.flowAngle}°</small></span><input type="range" min="-20" max="20" value={studio.flowAngle} onChange={e => updateStudio(prev => ({ ...prev, flowAngle: Number(e.target.value) }), false)} /></label>
 
@@ -687,9 +785,10 @@ function App() {
               <div className="tool-content control-content scroll-pane">
                 <label className="field-label">{t(lang, 'resolution')}
                   <select value={exportWidth} onChange={e => setExportWidth(Number(e.target.value))}>
-                    <option value={1400}>Standard · 1400px wide</option>
-                    <option value={2200}>High Print · 2200px wide</option>
-                    <option value={3200}>Poster · 3200px wide</option>
+                    <option value={2000}>Sharp HD · 2000px wide (~5 MP)</option>
+                    <option value={3200}>4K Print · 3200px wide (~13 MP)</option>
+                    <option value={4800}>Ultra Poster · 4800px wide (~29 MP)</option>
+                    <option value={6000}>Gallery Mega · 6000px wide (~45 MP)</option>
                   </select>
                 </label>
 

@@ -94,3 +94,10 @@
 .full-picker{width:46px;height:36px}
 .split-btn-row{display:grid;grid-template-columns:1fr 1fr;gap:7px}
 @media(max-width:680px){.inspect-count{margin-left:0;width:100%}.phrase-bar{flex-direction:column}}
+
+/* v0.5 Ultra-HD zoom controls & 102-language search */
+.zoom-slider-inline{width:96px;accent-color:var(--accent);cursor:pointer}
+.zoom-readout{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;font-weight:700;color:var(--ink);min-width:34px;text-align:center}
+.lang-search-input{width:100%;padding:7px 10px;border:1px solid var(--line);border-radius:5px;background:var(--bg);color:var(--ink);font-size:11px}
+.lang-chip-scroll{max-height:142px;min-height:112px;flex-shrink:0;overflow-y:auto;padding-right:3px;scrollbar-width:thin}
+.portrait-stage canvas{will-change:transform}
