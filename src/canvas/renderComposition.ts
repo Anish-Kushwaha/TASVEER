@@ -1,6 +1,9 @@
 import {
   FONT_OPTIONS,
   TEMPLATES,
+  parseAspectRatio,
+  type CollageLayout,
+  type DecorativeSticker,
   type EffectPreset,
   type FrameStyle,
   type StudioState,
@@ -77,6 +80,18 @@ export function getFrameInsets(frame: FrameStyle, width: number, height: number,
       const p = Math.round(minDim * 0.035)
       return { top: p, right: p, bottom: p, left: p }
     }
+    case 'scrapbook': {
+      const p = Math.round(minDim * 0.065)
+      return { top: p, right: p, bottom: Math.round(minDim * 0.085), left: p }
+    }
+    case 'postcard': {
+      const p = Math.round(minDim * 0.055)
+      return { top: p, right: p, bottom: Math.round(minDim * 0.075), left: p }
+    }
+    case 'celebration': {
+      const p = Math.round(minDim * 0.05)
+      return { top: p, right: p, bottom: p, left: p }
+    }
     default:
       return { top: 0, right: 0, bottom: 0, left: 0 }
   }
@@ -99,7 +114,6 @@ function drawCurvedText(
   if (!chars.length) return
   const widths = chars.map(ch => ctx.measureText(ch).width + letterSpacing)
   const totalWidth = widths.reduce((a, b) => a + b, 0) - letterSpacing
-  // Map curve (-100..100) to radius; smaller abs radius = tighter bend
   const sign = curve >= 0 ? 1 : -1
   const strength = Math.abs(curve) / 100
   const radius = Math.max(totalWidth * 0.55, (1.6 - strength * 1.05) * totalWidth)
@@ -115,9 +129,7 @@ function drawCurvedText(
     ctx.save()
     ctx.rotate(sign * charAngle)
     ctx.translate(0, -sign * radius)
-    if (sign < 0) {
-      ctx.rotate(Math.PI)
-    }
+    if (sign < 0) ctx.rotate(Math.PI)
     if (outline) {
       ctx.strokeStyle = outlineColor
       ctx.lineWidth = lineWidth
@@ -174,23 +186,49 @@ function drawTextWithSpacing(
   ctx.textAlign = prevAlign
 }
 
+function easeOutCubic(x: number): number {
+  return 1 - Math.pow(1 - Math.max(0, Math.min(1, x)), 3)
+}
+
 function drawTextLayer(
   ctx: CanvasRenderingContext2D,
   layer: TextLayer,
   width: number,
   height: number,
+  animProgress = 1,
 ) {
   if (!layer.visible || !layer.text.trim()) return
   const scale = width / 1000
   const fontSize = Math.max(10, layer.size * scale)
   const letterSpacing = layer.letterSpacing * scale
   const fontFamily = getFontFamily(layer.fontId)
-  const content = layer.uppercase ? layer.text.toUpperCase() : layer.text
-  const lines = content.split('\n')
+  const rawContent = layer.uppercase ? layer.text.toUpperCase() : layer.text
+  const p = easeOutCubic(animProgress)
 
+  let alphaMul = 1
+  let offsetX = 0
+  let offsetY = 0
+  let content = rawContent
+
+  if (animProgress < 1 && layer.animation !== 'none') {
+    if (layer.animation === 'fade') {
+      alphaMul = p
+    } else if (layer.animation === 'rise') {
+      alphaMul = p
+      offsetY = (1 - p) * 34 * scale
+    } else if (layer.animation === 'drift') {
+      alphaMul = p
+      offsetX = (1 - p) * -42 * scale
+    } else if (layer.animation === 'typewriter') {
+      const len = Math.max(1, Math.ceil(rawContent.length * Math.max(0, Math.min(1, animProgress))))
+      content = rawContent.slice(0, len)
+    }
+  }
+
+  const lines = content.split('\n')
   ctx.save()
-  ctx.globalAlpha = Math.max(0, Math.min(1, layer.opacity / 100))
-  ctx.translate((layer.x / 100) * width, (layer.y / 100) * height)
+  ctx.globalAlpha = Math.max(0, Math.min(1, (layer.opacity / 100) * alphaMul))
+  ctx.translate((layer.x / 100) * width + offsetX, (layer.y / 100) * height + offsetY)
   ctx.rotate((layer.rotation * Math.PI) / 180)
   ctx.font = `${layer.italic ? 'italic ' : ''}${layer.weight} ${fontSize}px ${fontFamily}`
   ctx.textBaseline = 'middle'
@@ -219,7 +257,6 @@ function drawTextLayer(
     return
   }
 
-  // Measure lines for optional background pill
   const lineWidths = lines.map(line => {
     const baseW = ctx.measureText(line).width
     return baseW + Math.max(0, line.length - 1) * letterSpacing
@@ -237,7 +274,7 @@ function drawTextLayer(
     const r = Math.min(8 * scale, rh / 2)
     ctx.save()
     ctx.fillStyle = layer.bgColor
-    ctx.globalAlpha = Math.max(0, Math.min(1, (layer.opacity / 100) * 0.85))
+    ctx.globalAlpha = Math.max(0, Math.min(1, (layer.opacity / 100) * 0.85 * alphaMul))
     ctx.beginPath()
     ctx.roundRect(rx, ry, rw, rh, r)
     ctx.fill()
@@ -291,6 +328,125 @@ function drawFilmSprockets(ctx: CanvasRenderingContext2D, width: number, height:
   ctx.restore()
 }
 
+function drawCornerTape(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
+  const tw = Math.min(w, h) * 0.16
+  const th = tw * 0.28
+  ctx.save()
+  ctx.fillStyle = 'rgba(240, 229, 206, 0.78)'
+  ctx.strokeStyle = 'rgba(130, 108, 82, 0.18)'
+  ctx.lineWidth = 1.5
+  const corners: [number, number, number][] = [
+    [x + tw * 0.15, y + th * 0.1, -0.55],
+    [x + w - tw * 0.15, y + th * 0.1, 0.55],
+    [x + tw * 0.15, y + h - th * 0.1, 0.55],
+    [x + w - tw * 0.15, y + h - th * 0.1, -0.55],
+  ]
+  for (const [cx, cy, ang] of corners) {
+    ctx.save()
+    ctx.translate(cx, cy)
+    ctx.rotate(ang)
+    ctx.fillRect(-tw / 2, -th / 2, tw, th)
+    ctx.strokeRect(-tw / 2, -th / 2, tw, th)
+    ctx.restore()
+  }
+  ctx.restore()
+}
+
+function drawSparkle(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, color: string) {
+  ctx.save()
+  ctx.translate(cx, cy)
+  ctx.fillStyle = color
+  ctx.beginPath()
+  for (let i = 0; i < 8; i++) {
+    const rad = i % 2 === 0 ? r : r * 0.28
+    const ang = (i * Math.PI) / 4
+    const px = Math.cos(ang) * rad
+    const py = Math.sin(ang) * rad
+    if (i === 0) ctx.moveTo(px, py)
+    else ctx.lineTo(px, py)
+  }
+  ctx.closePath()
+  ctx.fill()
+  ctx.restore()
+}
+
+function drawDecoration(
+  ctx: CanvasRenderingContext2D,
+  decoration: DecorativeSticker,
+  width: number,
+  height: number,
+  isDarkTone: boolean,
+) {
+  if (decoration === 'none') return
+  const scale = width / 1000
+  const accent = isDarkTone ? 'rgba(242,223,192,0.85)' : 'rgba(155,102,95,0.78)'
+  ctx.save()
+  if (decoration === 'sparkles') {
+    drawSparkle(ctx, width * 0.11, height * 0.1, 22 * scale, accent)
+    drawSparkle(ctx, width * 0.16, height * 0.15, 11 * scale, accent)
+    drawSparkle(ctx, width * 0.89, height * 0.88, 22 * scale, accent)
+    drawSparkle(ctx, width * 0.83, height * 0.83, 12 * scale, accent)
+  } else if (decoration === 'heart') {
+    const hx = width * 0.88
+    const hy = height * 0.11
+    const s = 18 * scale
+    ctx.translate(hx, hy)
+    ctx.fillStyle = accent
+    ctx.beginPath()
+    ctx.moveTo(0, s * 0.45)
+    ctx.bezierCurveTo(-s * 1.2, -s * 0.45, -s * 0.7, -s * 1.35, 0, -s * 0.45)
+    ctx.bezierCurveTo(s * 0.7, -s * 1.35, s * 1.2, -s * 0.45, 0, s * 0.45)
+    ctx.fill()
+  } else if (decoration === 'botanical') {
+    ctx.strokeStyle = isDarkTone ? 'rgba(225,232,216,0.72)' : 'rgba(98,107,94,0.7)'
+    ctx.lineWidth = Math.max(1.5, 2.2 * scale)
+    const bx = width * 0.1
+    const by = height * 0.88
+    ctx.beginPath()
+    ctx.moveTo(bx, by + 35 * scale)
+    ctx.quadraticCurveTo(bx + 18 * scale, by - 5 * scale, bx + 48 * scale, by - 36 * scale)
+    ctx.stroke()
+    ctx.fillStyle = isDarkTone ? 'rgba(225,232,216,0.45)' : 'rgba(98,107,94,0.38)'
+    for (let i = 0; i < 3; i++) {
+      const lx = bx + (10 + i * 14) * scale
+      const ly = by + (10 - i * 16) * scale
+      ctx.save()
+      ctx.translate(lx, ly)
+      ctx.rotate(-0.6 + i * 0.15)
+      ctx.beginPath()
+      ctx.ellipse(-9 * scale, 0, 12 * scale, 5 * scale, 0, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.beginPath()
+      ctx.ellipse(9 * scale, -4 * scale, 12 * scale, 5 * scale, 0.9, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.restore()
+    }
+  } else if (decoration === 'stamp') {
+    const sw = 78 * scale
+    const sh = 92 * scale
+    const sx = width - sw - 38 * scale
+    const sy = 38 * scale
+    ctx.fillStyle = 'rgba(255,253,248,0.88)'
+    ctx.strokeStyle = 'rgba(130,90,72,0.55)'
+    ctx.lineWidth = Math.max(1.5, 2 * scale)
+    ctx.setLineDash([5 * scale, 4 * scale])
+    ctx.fillRect(sx, sy, sw, sh)
+    ctx.strokeRect(sx, sy, sw, sh)
+    ctx.setLineDash([])
+    ctx.strokeStyle = 'rgba(130,90,72,0.45)'
+    ctx.strokeRect(sx + 8 * scale, sy + 8 * scale, sw - 16 * scale, sh - 16 * scale)
+    ctx.fillStyle = 'rgba(130,90,72,0.72)'
+    ctx.font = `600 ${Math.max(8, 12 * scale)}px Georgia, serif`
+    ctx.textAlign = 'center'
+    ctx.fillText('TASVEER', sx + sw / 2, sy + sh * 0.48)
+    ctx.font = `${Math.max(7, 9 * scale)}px system-ui, sans-serif`
+    ctx.fillText('AIRMAIL', sx + sw / 2, sy + sh * 0.65)
+  } else if (decoration === 'tape') {
+    drawCornerTape(ctx, width * 0.05, height * 0.05, width * 0.9, height * 0.9)
+  }
+  ctx.restore()
+}
+
 function drawFilmGrain(ctx: CanvasRenderingContext2D, width: number, height: number, grain: number) {
   if (grain <= 0) return
   const tileSize = 180
@@ -337,55 +493,90 @@ function drawVignette(ctx: CanvasRenderingContext2D, width: number, height: numb
   ctx.restore()
 }
 
-export function renderSampleArt(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
+export function renderSampleArt(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, variant = 0) {
   ctx.save()
   ctx.beginPath()
   ctx.rect(x, y, w, h)
   ctx.clip()
 
+  const palettes: [string, string, string, string, string, string][] = [
+    ['#d5c6b3', '#f0e4d4', '#a8a08d', '#e8c99e', '#8d8d79', '#626b5e'],
+    ['#cbd4d2', '#ebe7df', '#96a19c', '#ead6b5', '#7f8c86', '#56615d'],
+    ['#e5cfd0', '#f6eae5', '#b99c99', '#f2d9b8', '#a0827f', '#725c5a'],
+    ['#d9d2c4', '#f1eadc', '#9d9586', '#e6c28c', '#7c7669', '#4f4a41'],
+  ]
+  const p = palettes[variant % palettes.length]
+
   const grad = ctx.createLinearGradient(x, y, x + w, y + h)
-  grad.addColorStop(0, '#d5c6b3')
-  grad.addColorStop(0.5, '#f0e4d4')
-  grad.addColorStop(1, '#a8a08d')
+  grad.addColorStop(0, p[0])
+  grad.addColorStop(0.5, p[1])
+  grad.addColorStop(1, p[2])
   ctx.fillStyle = grad
   ctx.fillRect(x, y, w, h)
 
-  // Sun
-  const sunR = w * 0.16
-  ctx.fillStyle = '#e8c99e'
+  const sunR = Math.min(w, h) * 0.19
+  ctx.fillStyle = p[3]
   ctx.beginPath()
-  ctx.arc(x + w * 0.68, y + h * 0.3, sunR, 0, Math.PI * 2)
+  ctx.arc(x + w * (variant % 2 === 0 ? 0.68 : 0.34), y + h * 0.3, sunR, 0, Math.PI * 2)
   ctx.fill()
 
-  // Hills
   ctx.save()
-  ctx.fillStyle = '#8d8d79'
+  ctx.fillStyle = p[4]
   ctx.translate(x + w * 0.45, y + h * 0.98)
   ctx.rotate(-0.16)
   ctx.beginPath()
-  ctx.ellipse(0, 0, w * 0.75, h * 0.34, 0, 0, Math.PI * 2)
+  ctx.ellipse(0, 0, w * 0.75, h * 0.36, 0, 0, Math.PI * 2)
   ctx.fill()
   ctx.restore()
 
   ctx.save()
-  ctx.fillStyle = '#626b5e'
+  ctx.fillStyle = p[5]
   ctx.translate(x + w * 0.78, y + h * 1.04)
   ctx.rotate(0.2)
   ctx.beginPath()
-  ctx.ellipse(0, 0, w * 0.72, h * 0.32, 0, 0, Math.PI * 2)
+  ctx.ellipse(0, 0, w * 0.72, h * 0.34, 0, 0, Math.PI * 2)
   ctx.fill()
   ctx.restore()
 
   ctx.restore()
 }
 
+function getCollageSlots(layout: CollageLayout, ix: number, iy: number, iw: number, ih: number, gap: number): { x: number; y: number; w: number; h: number }[] {
+  if (layout === 'split-v') {
+    const sw = (iw - gap) / 2
+    return [
+      { x: ix, y: iy, w: sw, h: ih },
+      { x: ix + sw + gap, y: iy, w: sw, h: ih },
+    ]
+  }
+  if (layout === 'split-h') {
+    const sh = (ih - gap) / 2
+    return [
+      { x: ix, y: iy, w: iw, h: sh },
+      { x: ix, y: iy + sh + gap, w: iw, h: sh },
+    ]
+  }
+  if (layout === 'grid-4') {
+    const sw = (iw - gap) / 2
+    const sh = (ih - gap) / 2
+    return [
+      { x: ix, y: iy, w: sw, h: sh },
+      { x: ix + sw + gap, y: iy, w: sw, h: sh },
+      { x: ix, y: iy + sh + gap, w: sw, h: sh },
+      { x: ix + sw + gap, y: iy + sh + gap, w: sw, h: sh },
+    ]
+  }
+  return [{ x: ix, y: iy, w: iw, h: ih }]
+}
+
 export function renderComposition(
   canvas: HTMLCanvasElement,
   state: StudioState,
-  image: HTMLImageElement | null,
+  photosInput: HTMLImageElement | (HTMLImageElement | null)[] | null,
   targetWidth: number,
+  animProgress = 1,
 ) {
-  const [rw, rh] = state.ratio.split(':').map(Number)
+  const [rw, rh] = parseAspectRatio(state)
   const width = Math.max(200, Math.round(targetWidth))
   const height = Math.max(200, Math.round((width * rh) / rw))
   canvas.width = width
@@ -394,13 +585,16 @@ export function renderComposition(
   const ctx = canvas.getContext('2d')
   if (!ctx) return
 
+  const photos = Array.isArray(photosInput) ? photosInput : [photosInput]
   const tpl = TEMPLATES.find(t => t.name === state.selectedTemplate) ?? TEMPLATES[0]
-  // Frame backdrop
+  const isDarkTone = tpl.tone === 'film' || tpl.tone === 'mono' || tpl.bgHex === '#2b2521'
+
   let bg = tpl.bgHex
   if (state.frameVisible) {
     if (state.frameStyle === 'polaroid') bg = '#f8f5f0'
-    else if (state.frameStyle === 'classic-white') bg = tpl.bgHex
     else if (state.frameStyle === 'film-strip') bg = '#1e1f1c'
+    else if (state.frameStyle === 'scrapbook') bg = '#efe7da'
+    else if (state.frameStyle === 'postcard') bg = '#f6efe4'
   }
   ctx.fillStyle = bg
   ctx.fillRect(0, 0, width, height)
@@ -411,67 +605,75 @@ export function renderComposition(
   const iw = Math.max(10, width - insets.left - insets.right)
   const ih = Math.max(10, height - insets.top - insets.bottom)
 
-  // Draw inner photo stage
+  const gap = Math.max(6, Math.round(Math.min(iw, ih) * 0.02))
+  const slots = getCollageSlots(state.collageLayout, ix, iy, iw, ih, gap)
+  const filterStr = getCombinedFilter(state)
+
+  slots.forEach((slot, idx) => {
+    ctx.save()
+    ctx.beginPath()
+    ctx.rect(slot.x, slot.y, slot.w, slot.h)
+    ctx.clip()
+
+    ctx.fillStyle = state.frameStyle === 'film-strip' ? '#252622' : '#eae3d9'
+    ctx.fillRect(slot.x, slot.y, slot.w, slot.h)
+
+    const img = photos[idx] ?? null
+    if (img && state.photoVisible) {
+      ctx.save()
+      const panFactorX = idx === 0 ? state.panX : 0
+      const panFactorY = idx === 0 ? state.panY : 0
+      ctx.translate(slot.x + slot.w / 2 + (panFactorX / 100) * slot.w, slot.y + slot.h / 2 + (panFactorY / 100) * slot.h)
+      if (idx === 0) {
+        ctx.rotate((state.rotation * Math.PI) / 180)
+        ctx.scale(state.flipX ? -1 : 1, state.flipY ? -1 : 1)
+      }
+      const rotated = idx === 0 && Math.abs(state.rotation) % 180 === 90
+      const fitW = rotated ? slot.h : slot.w
+      const fitH = rotated ? slot.w : slot.h
+      const baseScale =
+        state.fitMode === 'cover'
+          ? Math.max(fitW / img.width, fitH / img.height)
+          : Math.min(fitW / img.width, fitH / img.height)
+      const scale = baseScale * ((idx === 0 ? state.zoom : 100) / 100)
+
+      ctx.filter = filterStr
+      ctx.drawImage(img, (-img.width * scale) / 2, (-img.height * scale) / 2, img.width * scale, img.height * scale)
+      ctx.filter = 'none'
+      ctx.restore()
+    } else {
+      ctx.save()
+      ctx.filter = filterStr
+      renderSampleArt(ctx, slot.x, slot.y, slot.w, slot.h, idx)
+      ctx.filter = 'none'
+      ctx.restore()
+    }
+
+    ctx.restore()
+  })
+
+  // Apply vignette & grain over the inner photo stage
   ctx.save()
   ctx.beginPath()
   ctx.rect(ix, iy, iw, ih)
   ctx.clip()
-
-  ctx.fillStyle = state.frameStyle === 'film-strip' ? '#252622' : '#eae3d9'
-  ctx.fillRect(ix, iy, iw, ih)
-
-  if (image && state.photoVisible) {
-    ctx.save()
-    ctx.translate(ix + iw / 2 + (state.panX / 100) * iw, iy + ih / 2 + (state.panY / 100) * ih)
-    ctx.rotate((state.rotation * Math.PI) / 180)
-    ctx.scale(state.flipX ? -1 : 1, state.flipY ? -1 : 1)
-
-    const rotated = Math.abs(state.rotation) % 180 === 90
-    const fitW = rotated ? ih : iw
-    const fitH = rotated ? iw : ih
-    const baseScale =
-      state.fitMode === 'cover'
-        ? Math.max(fitW / image.width, fitH / image.height)
-        : Math.min(fitW / image.width, fitH / image.height)
-    const scale = baseScale * (state.zoom / 100)
-
-    ctx.filter = getCombinedFilter(state)
-    ctx.drawImage(
-      image,
-      (-image.width * scale) / 2,
-      (-image.height * scale) / 2,
-      image.width * scale,
-      image.height * scale,
-    )
-    ctx.filter = 'none'
-    ctx.restore()
-  } else {
-    ctx.save()
-    ctx.filter = getCombinedFilter(state)
-    renderSampleArt(ctx, ix, iy, iw, ih)
-    ctx.filter = 'none'
-    ctx.restore()
-  }
-
-  // Vignette & grain inside image area
   drawVignette(ctx, ix + iw, iy + ih, state.vignette)
   drawFilmGrain(ctx, ix + iw, iy + ih, state.grain)
-
   ctx.restore()
 
-  // Frame decorations
+  // Frame treatments
   if (state.frameVisible) {
     if (state.frameStyle === 'film-strip') {
       drawFilmSprockets(ctx, width, height, insets.left)
     } else if (state.frameStyle === 'fine-line') {
       ctx.save()
-      ctx.strokeStyle = tpl.tone === 'film' || tpl.tone === 'mono' ? 'rgba(242,233,217,0.45)' : 'rgba(60,48,38,0.32)'
+      ctx.strokeStyle = isDarkTone ? 'rgba(242,233,217,0.45)' : 'rgba(60,48,38,0.32)'
       ctx.lineWidth = Math.max(1.5, width * 0.0022)
       ctx.strokeRect(ix + 1, iy + 1, iw - 2, ih - 2)
       ctx.restore()
     } else if (state.frameStyle === 'double-border') {
       ctx.save()
-      const lineColor = tpl.tone === 'film' || tpl.tone === 'mono' ? 'rgba(242,233,217,0.55)' : 'rgba(90,68,55,0.36)'
+      const lineColor = isDarkTone ? 'rgba(242,233,217,0.55)' : 'rgba(90,68,55,0.36)'
       ctx.strokeStyle = lineColor
       ctx.lineWidth = Math.max(1.5, width * 0.002)
       ctx.strokeRect(ix, iy, iw, ih)
@@ -484,11 +686,48 @@ export function renderComposition(
       ctx.lineWidth = 2
       ctx.strokeRect(ix, iy, iw, ih)
       ctx.restore()
+    } else if (state.frameStyle === 'scrapbook') {
+      ctx.save()
+      ctx.strokeStyle = 'rgba(110,88,66,0.22)'
+      ctx.lineWidth = Math.max(1.5, width * 0.002)
+      ctx.strokeRect(ix, iy, iw, ih)
+      drawCornerTape(ctx, ix, iy, iw, ih)
+      ctx.restore()
+    } else if (state.frameStyle === 'postcard') {
+      ctx.save()
+      ctx.strokeStyle = 'rgba(125,90,74,0.4)'
+      ctx.lineWidth = Math.max(1.5, width * 0.0022)
+      ctx.setLineDash([Math.max(6, width * 0.012), Math.max(4, width * 0.008)])
+      const op = Math.max(10, Math.round(Math.min(width, height) * 0.02))
+      ctx.strokeRect(op, op, width - op * 2, height - op * 2)
+      ctx.setLineDash([])
+      ctx.fillStyle = 'rgba(125,90,74,0.65)'
+      ctx.font = `600 ${Math.max(10, width * 0.014)}px Georgia, serif`
+      ctx.textAlign = 'center'
+      ctx.fillText('POST CARD  ·  TASVEER', width / 2, height - insets.bottom * 0.4)
+      ctx.restore()
+    } else if (state.frameStyle === 'celebration') {
+      ctx.save()
+      const gold = isDarkTone ? 'rgba(232,201,158,0.82)' : 'rgba(168,132,78,0.72)'
+      ctx.strokeStyle = gold
+      ctx.lineWidth = Math.max(2, width * 0.0026)
+      const op = Math.max(10, Math.round(Math.min(width, height) * 0.022))
+      ctx.strokeRect(op, op, width - op * 2, height - op * 2)
+      drawSparkle(ctx, op, op, width * 0.016, gold)
+      drawSparkle(ctx, width - op, op, width * 0.016, gold)
+      drawSparkle(ctx, op, height - op, width * 0.016, gold)
+      drawSparkle(ctx, width - op, height - op, width * 0.016, gold)
+      ctx.restore()
     }
   }
 
-  // Draw all independent text layers in z-order
+  // Optional decorative accent overlay
+  if (state.decorationVisible && state.decoration !== 'none') {
+    drawDecoration(ctx, state.decoration, width, height, isDarkTone)
+  }
+
+  // Draw independent text layers in z-order
   for (const layer of state.textLayers) {
-    drawTextLayer(ctx, layer, width, height)
+    drawTextLayer(ctx, layer, width, height, animProgress)
   }
 }
